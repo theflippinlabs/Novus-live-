@@ -1,6 +1,6 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
 import type { ChatLine, LiveSafetyEvent, LiveSessionInfo, Settings, StreamReport, ViewerFlag } from "../../shared/types";
-import { OWNER_TENANT, type GiftLedgerRow, type PersistBatch, type Repository, type SessionFilter } from "./Repository";
+import { OWNER_TENANT, type DonorDirectoryData, type DonorQuery, type GiftLedgerRow, type PersistBatch, type Repository, type SessionFilter } from "./Repository";
 
 // Supabase/Postgres store. Uses the service-role key, which is only ever read
 // on the server (SUPABASE_SERVICE_ROLE_KEY) — it is never sent to the browser.
@@ -54,6 +54,49 @@ export class SupabaseRepository implements Repository {
       }
     }
     return out.sort((a, b) => a.timestamp - b.timestamp);
+  }
+
+  async donorDirectory(query: DonorQuery): Promise<DonorDirectoryData | null> {
+    type Viewer = [string, string | null, string | null, string | null];
+    type Tuple = [string, string | null, string, string, number, number, number, number];
+    type Data = Omit<DonorDirectoryData, "rows" | "totals"> & DonorDirectoryData["totals"] & { viewers: Viewer[]; rows: Tuple[] };
+    const { data, error } = await this.db.rpc("donor_directory", {
+      p_tenant: this.tenant,
+      p_since: iso(query.sinceMs),
+      p_account: query.account ?? null,
+      p_accounts: query.accounts ?? null,
+      p_search: query.search || null,
+      p_status: query.status ?? null,
+      p_limit: query.limit,
+    });
+    // A database without the function yet: the server computes the directory from the ledger.
+    if (error) {
+      console.warn(`[novus] Supabase donorDirectory: ${error.message}`);
+      return null;
+    }
+    const d = data as Data;
+    const names = new Map(d.viewers.map((v) => [v[0], v]));
+    return {
+      totals: { donors: Number(d.donors), diamonds: Number(d.diamonds), gifts: Number(d.gifts), lives: Number(d.lives), status: d.status },
+      accounts: d.accounts,
+      matched: Number(d.matched),
+      rows: d.rows.map((t) => {
+        const v = names.get(t[0]);
+        return {
+          viewerId: t[0],
+          username: v?.[1] ?? t[0],
+          displayName: v?.[2] ?? undefined,
+          avatarUrl: v?.[3] ?? undefined,
+          account: t[1],
+          sessionId: t[2],
+          giftName: t[3],
+          gifts: Number(t[4]),
+          diamonds: Number(t[5]),
+          firstAt: Number(t[6]),
+          lastAt: Number(t[7]),
+        };
+      }),
+    };
   }
 
   async giftLedger(sinceMs?: number, account?: string): Promise<GiftLedgerRow[]> {

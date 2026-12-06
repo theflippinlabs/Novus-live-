@@ -798,6 +798,8 @@ export interface DonorDirectory {
   donors: DonorSummary[];
   /** Followed accounts present in the period, for the room filter. */
   accounts: string[];
+  /** Donors matching the search and status; `donors` holds only the top of them (by diamonds). */
+  matched?: number;
 }
 
 /** A saved chat line, for history exports. */

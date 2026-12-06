@@ -1,5 +1,5 @@
 import type { DonorDirectory, DonorRetention, DonorStatus, DonorSummary } from "../../shared/types";
-import type { GiftLedgerRow } from "../persistence/Repository";
+import type { DonorDirectoryData, DonorQuery, GiftLedgerRow } from "../persistence/Repository";
 
 /*
  * Donor directory: every viewer who sent gifts, across the space's LIVEs — total diamonds,
@@ -98,6 +98,28 @@ export function buildDonors(rows: GiftLedgerRow[], now = Date.now()): DonorDirec
     donors,
     accounts: [...new Set(rows.map((r) => r.account).filter((a): a is string => Boolean(a)))].sort(),
   };
+}
+
+/** Directory of the top donors, from the database's totals and the top donors' ledger rows. */
+export function directoryFromData(data: DonorDirectoryData, now = Date.now()): DonorDirectory {
+  const top = buildDonors(data.rows, now);
+  const total = data.totals.diamonds;
+  return {
+    totals: data.totals,
+    donors: top.donors.map((d) => ({ ...d, share: total ? Math.round((d.diamonds / total) * 1000) / 10 : 0 })),
+    accounts: data.accounts,
+    matched: data.matched,
+  };
+}
+
+/** The same directory computed in the server from the whole ledger (databases without the function). */
+export function directoryFromLedger(rows: GiftLedgerRow[], query: DonorQuery, now = Date.now()): DonorDirectory {
+  const all = buildDonors(rows, now);
+  const s = query.search?.trim().toLowerCase();
+  const matched = all.donors.filter(
+    (d) => (!query.status || d.retention.status === query.status) && (!s || d.viewer.username.toLowerCase().includes(s) || (d.viewer.displayName ?? "").toLowerCase().includes(s)),
+  );
+  return { ...all, donors: matched.slice(0, query.limit), matched: matched.length };
 }
 
 /** Donor directory as CSV (Excel-friendly: BOM, quoted fields, ";" in French). */

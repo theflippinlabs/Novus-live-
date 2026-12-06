@@ -56,7 +56,7 @@ import { ResendMailer, type Mailer } from "./mail/Mailer";
 import { recoveryMail } from "./mail/templates";
 import { privacyPage, supportPage } from "./legal/privacy";
 import { deriveInsights } from "./analytics/insights";
-import { buildDonors, donorsCsv } from "./analytics/donors";
+import { directoryFromData, directoryFromLedger, donorsCsv } from "./analytics/donors";
 import { buildLeaderboard } from "./analytics/leaderboard";
 import { goalProgress } from "./analytics/goals";
 import { DEFAULT_PREFS, type PushOwner, type PushService } from "./push/Push";
@@ -1299,16 +1299,28 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
   );
 
   // ---------------------------------------------------------------- donor directory
-  /** Donors of the period (7 / 30 days or everything the plan's history keeps), optionally one room. */
-  const donorsFor = async (req: Request) => {
+  /**
+   * Donors of the period (7 / 30 days or everything the plan's history keeps), optionally one room:
+   * totals over every donor, and the top `limit` donors (by diamonds) matching the search and status.
+   */
+  const donorsFor = async (req: Request, { maxLimit = 1000, defaultLimit = 100 } = {}) => {
     need(req, "history");
     const days = Number(req.query.days);
     const since = Math.max(historyCutoff(req), days > 0 && days <= 3650 ? Date.now() - days * 24 * 3600 * 1000 : 0);
-    const account = typeof req.query.account === "string" && /^[\w.]{1,64}$/.test(req.query.account) ? req.query.account.toLowerCase() : null;
+    const account = typeof req.query.account === "string" && /^[\w.]{1,64}$/.test(req.query.account) ? req.query.account.toLowerCase() : undefined;
+    const search = typeof req.query.q === "string" ? req.query.q.trim().replace(/^@/, "").slice(0, 64) : "";
+    const status = (["new", "active", "cooling", "lost"] as const).find((x) => x === req.query.status);
+    const limit = Math.min(maxLimit, Math.max(1, Number(req.query.limit) || defaultLimit));
     const p = principal(req);
     // Members only see the rooms of their own streamers.
-    const rows = (await sp(req).rooms.main.runtime.repository.giftLedger(since || undefined, account ?? undefined)).filter((r) => canSeeAccount(p, r.account ?? undefined) && (!account || r.account === account));
-    return buildDonors(rows, Date.now());
+    const accounts = p.kind === "member" && p.member.accounts ? p.member.accounts : undefined;
+    if (account && accounts && !accounts.includes(account)) throw new HttpError(404, "room_not_found");
+    const query = { sinceMs: since || undefined, account, accounts, search: search || undefined, status, limit };
+    const repo = sp(req).rooms.main.runtime.repository;
+    const data = repo.donorDirectory ? await repo.donorDirectory(query) : null;
+    if (data) return directoryFromData(data);
+    const rows = (await repo.giftLedger(query.sinceMs, account)).filter((r) => canSeeAccount(p, r.account ?? undefined) && (!account || r.account === account));
+    return directoryFromLedger(rows, query);
   };
   // A large space's directory is several MB of JSON: sent gzipped when the client accepts it.
   api.get(
@@ -1363,7 +1375,8 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
     "/donors.csv",
     rateLimit("pdf", 20),
     h(async (req, res) => {
-      const dir = await donorsFor(req);
+      // The export holds the top 5,000 donors of the period.
+      const dir = await donorsFor(req, { maxLimit: 5000, defaultLimit: 5000 });
       useExport(req);
       res.setHeader("Content-Type", "text/csv; charset=utf-8");
       res.setHeader("Content-Disposition", `attachment; filename="novus-live-donateurs-${new Date().toISOString().slice(0, 10)}.csv"`);

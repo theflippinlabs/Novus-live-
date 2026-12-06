@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { DonorDirectory, DonorStatus, DonorSummary } from "../../shared/types";
 import { api, fetchExport, saveFile } from "../api";
 import { Avatar, FilterBar, Sheet } from "../components/ui";
@@ -337,6 +337,9 @@ function DonorSheet({ d, onClose, lang }: { d: DonorSummary; onClose: () => void
   );
 }
 
+/** Donors fetched per request (the server sends the top ones). */
+const PAGE = 100;
+
 export function DonorsView() {
   const lang = useLang();
   const tx = TX[lang];
@@ -353,17 +356,44 @@ export function DonorsView() {
   const [ready, setReady] = useState<File | null>(null);
   const [rooms, setRooms] = useState<string[]>([]);
 
+  // The server sends the top donors matching the search and status; more are fetched on demand.
+  const [search, setSearch] = useState("");
+  const [fetchLimit, setFetchLimit] = useState(PAGE);
   useEffect(() => {
-    setData(null);
+    const t = setTimeout(() => setSearch(q.trim().replace(/^@/, "")), 350);
+    return () => clearTimeout(t);
+  }, [q]);
+  const filters = `${days}|${account}|${search}|${status}`;
+  const lastFilters = useRef("");
+  useEffect(() => {
+    let alive = true;
+    // A new period, room, search or status shows the loading state; loading more keeps the list.
+    if (lastFilters.current !== filters) {
+      lastFilters.current = filters;
+      setData(null);
+    }
     api
-      .donors(days, account)
+      .donors(days, account, { q: search, status: status === "all" ? undefined : status, limit: fetchLimit })
       .then((d) => {
+        if (!alive) return;
         setData(d);
         // Keep the room list of the whole period, even when one room is selected.
         if (!account) setRooms(d.accounts);
       })
-      .catch(() => setData({ totals: { donors: 0, diamonds: 0, gifts: 0, lives: 0, status: { new: 0, active: 0, cooling: 0, lost: 0 } }, donors: [], accounts: [] }));
-  }, [days, account]);
+      .catch(() => alive && setData({ totals: { donors: 0, diamonds: 0, gifts: 0, lives: 0, status: { new: 0, active: 0, cooling: 0, lost: 0 } }, donors: [], accounts: [] }));
+    return () => {
+      alive = false;
+    };
+  }, [days, account, search, status, fetchLimit, filters]);
+  useEffect(() => {
+    setFetchLimit(PAGE);
+    setLimit(50);
+  }, [days, account, search, status]);
+  const more = data ? Math.max(0, (data.matched ?? data.donors.length) - Math.min(limit, data.donors.length)) : 0;
+  const showMore = () => {
+    setLimit((l) => l + 50);
+    if (data && limit + 50 > data.donors.length && (data.matched ?? 0) > data.donors.length) setFetchLimit((f) => f + PAGE);
+  };
 
   const list = useMemo(() => {
     const s = q.trim().toLowerCase().replace(/^@/, "");
@@ -428,7 +458,7 @@ export function DonorsView() {
 
       {data && data.donors.length && !q && status === "all" ? <DonorPodium donors={data.donors} lang={lang} onOpen={setOpen} /> : null}
 
-      {data && data.donors.length ? (
+      {data && data.totals.donors ? (
         <div style={{ marginTop: 12 }}>
           <FilterBar<DonorStatus | "all">
             label={tx.keep}
@@ -478,9 +508,9 @@ export function DonorsView() {
             </button>
           );
         })}
-        {list.length > limit ? (
-          <button className="btn block" style={{ margin: "10px 0" }} onClick={() => setLimit((l) => l + 50)}>
-            {tx.more(Math.min(50, list.length - limit))}
+        {list.length > limit || more > 0 ? (
+          <button className="btn block" style={{ margin: "10px 0" }} onClick={showMore}>
+            {tx.more(Math.min(50, Math.max(list.length - limit, more)))}
           </button>
         ) : null}
       </div>

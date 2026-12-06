@@ -82,6 +82,15 @@ describe("Donor directory API", () => {
     const roomB = (await request(app).get("/api/donors?account=roomb").expect(200)).body;
     expect(roomB.totals.diamonds).toBe(1);
 
+    // Search, status and limit are applied by the server; totals still cover every donor.
+    expect(all.matched).toBe(1);
+    expect((await request(app).get("/api/donors?q=@KIN").expect(200)).body.donors).toHaveLength(1);
+    const none = (await request(app).get("/api/donors?q=nobody").expect(200)).body;
+    expect(none.donors).toHaveLength(0);
+    expect(none.matched).toBe(0);
+    expect(none.totals.donors).toBe(1);
+    expect((await request(app).get("/api/donors?status=lost").expect(200)).body.donors).toHaveLength(0);
+
     const csv = await request(app).get("/api/donors.csv").expect(200);
     expect(csv.headers["content-type"]).toMatch(/text\/csv/);
     expect(csv.text).toContain("king");

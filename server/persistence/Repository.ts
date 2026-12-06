@@ -2,6 +2,7 @@ import type {
   ActionRecord,
   ChatLine,
   AnalyzedComment,
+  DonorStatus,
   LiveEvent,
   LiveSafetyEvent,
   LiveSessionInfo,
@@ -72,11 +73,36 @@ export interface Repository {
   getChat(sessionId: string, limit: number): Promise<ChatLine[]>;
   /** Gifts per donor, LIVE, followed account and gift type (donor directory; demos excluded). */
   giftLedger(sinceMs?: number, account?: string): Promise<GiftLedgerRow[]>;
+  /**
+   * The donor directory computed by the database, when it can: totals and status counts over every
+   * donor of the period, and the ledger rows of the top donors matching the search and status.
+   * Absent (or null) means: read giftLedger and compute it in the server.
+   */
+  donorDirectory?(query: DonorQuery): Promise<DonorDirectoryData | null>;
   /** Safety events captured during these LIVEs (stored as LIVE events of type "safety"), oldest first. */
   getSafetyEvents(sessionIds: string[]): Promise<LiveSafetyEvent[]>;
   /** Server-only secrets (e.g. the chat sender's OAuth tokens). Never sent to the browser. */
   loadSecret(id: string): Promise<unknown | null>;
   saveSecret(id: string, value: unknown | null): Promise<void>;
+}
+
+export interface DonorQuery {
+  sinceMs?: number;
+  /** One followed account. */
+  account?: string;
+  /** Only these followed accounts (a team member's streamers). */
+  accounts?: string[];
+  search?: string;
+  status?: DonorStatus;
+  limit: number;
+}
+
+export interface DonorDirectoryData {
+  totals: { donors: number; diamonds: number; gifts: number; lives: number; status: Record<DonorStatus, number> };
+  accounts: string[];
+  /** Donors matching the search and status (rows holds only the top `limit` of them). */
+  matched: number;
+  rows: GiftLedgerRow[];
 }
 
 export interface GiftLedgerRow {
