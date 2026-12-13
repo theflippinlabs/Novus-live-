@@ -1,5 +1,8 @@
 import type { LiveEvent } from "../../shared/types";
-import { mapChat, mapFollow, mapGift, mapJoin, mapViewerCount } from "./tiktokMapping";
+import { GiftStreaks, mapChat, mapFollow, mapJoin, mapViewerCount } from "./tiktokMapping";
+
+/** A gift combo with no new step for this long is counted (its end event may never come). */
+const STREAK_IDLE_MS = 10_000;
 import { tiktokSafetyAdapter } from "./safetyEvents";
 import { findStreamUrl, streamHosts } from "../video/streamUrl";
 
@@ -434,23 +437,36 @@ export class TikTokLiveWatcher {
       }, Math.min(30_000, this.opts.silenceMs / 4));
     };
 
+    const deliver = (ev: Draft) => {
+      if (this.live) {
+        this.lastActivity = Date.now();
+        this.enqueue([ev]);
+        return;
+      }
+      // Gifts are kept even past the cap: they are money, not chatter.
+      if (pending.length < 500 || ev.type === "gift") pending.push(ev);
+      if (Date.now() - connectedAt >= this.opts.confirmAfterMs) confirm();
+    };
     const on = (event: string, map: (raw: never) => Draft | null) =>
       conn.on(event, (raw) => {
         // Only this attempt's connection counts: stragglers after the LIVE ended
         // (a last viewer count, a late comment) must not open a new, empty session.
         if (gen !== this.generation || this.conn !== conn) return;
         const ev = map(raw as never);
-        if (!ev) return;
-        if (this.live) {
-          this.lastActivity = Date.now();
-          this.enqueue([ev]);
-          return;
-        }
-        if (pending.length < 500) pending.push(ev);
-        if (Date.now() - connectedAt >= this.opts.confirmAfterMs) confirm();
+        if (ev) deliver(ev);
       });
+    // Gift combos are counted even when TikTok never sends their end (see GiftStreaks).
+    const streaks = new GiftStreaks();
+    const flushStreaks = (idleMs: number) => {
+      for (const ev of streaks.flush(idleMs)) deliver(ev);
+    };
+    const streakTimer = setInterval(() => {
+      if (gen !== this.generation || this.conn !== conn) return clearInterval(streakTimer);
+      flushStreaks(STREAK_IDLE_MS);
+    }, 5_000);
+    streakTimer.unref?.();
     on("chat", mapChat);
-    on("gift", mapGift);
+    on("gift", (raw) => streaks.observe(raw as never));
     on("member", mapJoin);
     on("follow", mapFollow);
     on("roomUser", mapViewerCount);
@@ -464,6 +480,9 @@ export class TikTokLiveWatcher {
     });
     const ended = () => {
       if (gen !== this.generation || this.conn !== conn) return;
+      // Combos still open when the LIVE ends are counted before the end marker.
+      clearInterval(streakTimer);
+      flushStreaks(0);
       const wasLive = this.live;
       this.live = false;
       this.clearTimers();

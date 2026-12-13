@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LiveEvent } from "../shared/types";
 import { TikTokAdapter } from "../server/platform/TikTokAdapter";
 import { connectWithFallback, markDeadRoom, QuotaPausedError, resetConnectState, serialized, TikTokLiveWatcher, type LiveConnectionLike } from "../server/platform/TikTokLiveWatcher";
-import { mapChat, mapGift, mapViewerCount } from "../server/platform/tiktokMapping";
+import { GiftStreaks, mapChat, mapGift, mapViewerCount } from "../server/platform/tiktokMapping";
 import { createRuntime } from "./helpers";
 
 afterEach(() => {
@@ -61,6 +61,47 @@ describe("TikTok payload mapping", () => {
     expect(mapGift({ ...streak, repeatEnd: 1 })).toMatchObject({ type: "gift", giftName: "Rose", count: 7, value: 1 });
 
     expect(mapViewerCount({ total: "321", totalUser: "5400" })).toMatchObject({ type: "viewer_count", count: 321 });
+  });
+});
+
+describe("TikTok gift combos", () => {
+  type Gift = Extract<LiveEvent, { type: "gift" }>;
+  const user = { id: "9", uniqueId: "fan" };
+  const step = (n: number, end = false, group = "g1", msg = `m${n}`) => ({ common: { msgId: msg }, user, groupId: group, gift: { id: "5655", name: "Rose", type: 1, diamondCount: 1 }, repeatCount: n, repeatEnd: end ? 1 : 0 });
+  const total = (list: (Gift | null | undefined)[]) => list.reduce((s, g) => s + (g?.count ?? 0), 0);
+
+  it("counts a combo once, at its end", () => {
+    const s = new GiftStreaks(() => 0);
+    const out = [s.observe(step(1)), s.observe(step(2)), s.observe(step(3, true)), ...s.flush(0)] as Gift[];
+    expect(total(out)).toBe(3);
+  });
+
+  it("counts a combo whose end never comes (idle or connection closed), without double counting a late end", () => {
+    let t = 0;
+    const s = new GiftStreaks(() => t);
+    s.observe(step(1));
+    s.observe(step(5));
+    t = 11_000;
+    const idle = s.flush(10_000) as Gift[];
+    expect(total(idle)).toBe(5);
+    // A late end with the final total only adds what was not counted.
+    const late = s.observe(step(6, true)) as Gift;
+    expect(late.count).toBe(1);
+    expect(late.id).not.toBe(idle[0].id);
+    s.observe(step(1, false, "g2"));
+    s.observe(step(4, false, "g2"));
+    expect(total(s.flush(0) as Gift[])).toBe(4);
+  });
+
+  it("separates two combos of the same gift and counts non-combo gifts directly", () => {
+    const s = new GiftStreaks(() => 0);
+    s.observe(step(3));
+    s.observe(step(1)); // a smaller total: a new combo started, the first one (3) is kept
+    const end = s.observe(step(2, true)) as Gift;
+    expect(end.count).toBe(2);
+    expect(total(s.flush(0) as Gift[])).toBe(3);
+    const lion = s.observe({ common: { msgId: "x" }, user, gift: { id: "1", name: "Lion", type: 2, diamondCount: 29999 }, repeatCount: 1 }) as Gift;
+    expect(lion).toMatchObject({ giftName: "Lion", count: 1, value: 29999 });
   });
 });
 
