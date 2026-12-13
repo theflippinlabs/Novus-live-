@@ -202,7 +202,10 @@ export class SupabaseRepository implements Repository {
       ops.push(
         this.check(
           this.db.from("live_events").upsert(
-            b.events.map((e) => ({ id: e.id, session_id: e.sessionId, platform: e.platform, type: e.type, payload: e, occurred_at: iso(e.timestamp) })),
+            // The row id is per LIVE session: two spaces following the same TikTok account receive the
+            // same event (same TikTok message id); one id for both made the second write move the
+            // first space's gift into the other space's session, and drop it from its donor totals.
+            b.events.map((e) => ({ id: `${e.sessionId}:${e.id}`, session_id: e.sessionId, platform: e.platform, type: e.type, payload: e, occurred_at: iso(e.timestamp) })),
           ),
           "events",
         ),
