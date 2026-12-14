@@ -44,3 +44,17 @@ describe("a LIVE seen again after a restart", () => {
     expect(c.session!.id).not.toBe(first);
   });
 });
+
+describe("merged statistics", () => {
+  it("cover the whole LIVE, from the first part's start to the last part's end", async () => {
+    const { mergeSummaries } = await import("../server/analytics/merge");
+    const a = createRuntime({ account: "x" }).runtime;
+    await a.ingestExternal([started("r1")], "tiktok");
+    const first = a.analyticsSummary();
+    const part1 = { ...first, session: { ...first.session!, id: "s1", startedAt: 1_000_000 }, durationMs: 3_600_000 };
+    const part2 = { ...first, session: { ...first.session!, id: "s2", startedAt: 1_000_000 + 3_660_000 }, durationMs: 74_000 };
+    const m = mergeSummaries(part1, part2);
+    expect(m.durationMs).toBe(3_660_000 + 74_000);
+    expect(m.session!.id).toBe("s1");
+  });
+});

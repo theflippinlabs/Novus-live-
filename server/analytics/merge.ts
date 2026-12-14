@@ -23,8 +23,22 @@ export function mergeSummaries(base: AnalyticsSummary, cur: AnalyticsSummary): A
   };
   const peak = !base.peak ? cur.peak : !cur.peak ? base.peak : cur.peak.messages > base.peak.messages ? cur.peak : base.peak;
   const avg = (a: number | null, b: number | null) => (a === null ? b : b === null ? a : Math.round((a + b) / 2));
+  // The whole LIVE: from the start of the earlier part to the end of the later one.
+  const startOf = (a: AnalyticsSummary) => a.session?.startedAt;
+  const starts = [startOf(base), startOf(cur)].filter((v): v is number => v !== undefined);
+  const start = starts.length ? Math.min(...starts) : undefined;
+  const endOf = (a: AnalyticsSummary) => (a.session ? a.session.startedAt + a.durationMs : undefined);
+  const ends = [endOf(base), endOf(cur)].filter((v): v is number => v !== undefined);
+  const durationMs = start !== undefined && ends.length ? Math.max(cur.durationMs, base.durationMs, Math.max(...ends) - start) : Math.max(cur.durationMs, base.durationMs);
+  // The entry is the earlier part's (same id when the running session continues it).
+  const session =
+    base.session && cur.session && base.session.id !== cur.session.id
+      ? { ...base.session, status: cur.session.status, endedAt: cur.session.endedAt ?? base.session.endedAt }
+      : (cur.session ?? base.session);
   return {
     ...cur,
+    session,
+    durationMs,
     totals: sum(base.totals, cur.totals),
     peak,
     buckets: byKey([...base.buckets, ...cur.buckets], (b) => String(b.t), (_a, b) => b).sort((a, b) => a.t - b.t),
