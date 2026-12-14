@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { mergeSummaries } from "../analytics/merge";
 import type { ChatLine, LiveSafetyEvent, LiveSessionInfo, Settings, StreamReport, ViewerFlag } from "../../shared/types";
 import { OWNER_TENANT, type DonorDirectoryData, type DonorQuery, type GiftLedgerRow, type PersistBatch, type Repository, type SessionFilter } from "./Repository";
 
@@ -191,6 +192,7 @@ export class SupabaseRepository implements Repository {
         status: s.status,
         started_at: iso(s.startedAt),
         ended_at: iso(s.endedAt),
+        room_id: s.roomId ?? null,
       }),
       "saveSession",
     );
@@ -348,6 +350,23 @@ export class SupabaseRepository implements Repository {
     );
   }
 
+  /**
+   * Two history entries of the same LIVE made into one (`fromId` into `intoId`): their saved
+   * statistics are added up, then the database moves everything the second part recorded.
+   */
+  /** Whether a LIVE session exists, whatever the space. */
+  async sessionExists(id: string): Promise<boolean> {
+    const data = await this.check<{ id: string }[]>(this.db.from("live_sessions").select("id").eq("id", id).limit(1), "sessionExists");
+    return Boolean(data?.length);
+  }
+
+  async mergeSessions(intoId: string, fromId: string): Promise<void> {
+    const [into, from] = await Promise.all([this.getReport(intoId), this.getReport(fromId)]);
+    if (into && from) await this.saveReport({ ...into, generatedAt: Math.max(into.generatedAt, from.generatedAt), analytics: mergeSummaries(into.analytics, from.analytics) });
+    else if (from) await this.saveReport({ ...from, sessionId: intoId });
+    await this.check(this.db.rpc("merge_live_session", { p_into: intoId, p_from: fromId }), "mergeSessions");
+  }
+
   async saveReport(r: StreamReport): Promise<void> {
     await this.check(
       this.db.from("stream_summaries").upsert({ session_id: r.sessionId, generated_at: iso(r.generatedAt), analytics: r.analytics, markdown: r.markdown }),
@@ -416,6 +435,7 @@ interface SessionRow {
   status: LiveSessionInfo["status"];
   started_at: string;
   ended_at: string | null;
+  room_id?: string | null;
 }
 
 function toSession(r: SessionRow): LiveSessionInfo {
@@ -428,5 +448,6 @@ function toSession(r: SessionRow): LiveSessionInfo {
     status: r.status,
     startedAt: Date.parse(r.started_at),
     ...(r.ended_at ? { endedAt: Date.parse(r.ended_at) } : {}),
+    ...(r.room_id ? { roomId: r.room_id } : {}),
   };
 }

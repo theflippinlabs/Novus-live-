@@ -83,6 +83,8 @@ export interface LiveStreamStatusEvent extends BaseEvent {
   type: "stream_status";
   status: "started" | "ended";
   title?: string;
+  /** TikTok room of the LIVE (the same LIVE keeps it; a new LIVE gets a new one). */
+  roomId?: string;
 }
 
 // ---------------------------------------------------------------- LIVE safety events
@@ -418,6 +420,8 @@ export interface LiveSessionInfo {
   endedAt?: number;
   /** TikTok account (without "@") this LIVE belongs to; absent for demo/connector sessions. */
   account?: string;
+  /** TikTok room of the LIVE: a LIVE seen again in the same room after a restart continues this entry. */
+  roomId?: string;
 }
 
 export interface LiveStats {

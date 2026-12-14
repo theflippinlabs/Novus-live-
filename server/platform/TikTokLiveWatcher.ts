@@ -427,7 +427,7 @@ export class TikTokLiveWatcher {
       this.lastActivity = Date.now();
       this.sink.alive();
       this.opts.log?.(`[tiktok] @${username} is LIVE (activity confirmed ${Math.round((Date.now() - connectedAt) / 1000)}s after connecting)`);
-      this.enqueue([{ id: `tt:start:${Date.now()}`, timestamp: Date.now(), type: "stream_status", status: "started", title: `@${username} LIVE` } as Draft, ...pending]);
+      this.enqueue([{ id: `tt:start:${Date.now()}`, timestamp: Date.now(), type: "stream_status", status: "started", title: `@${username} LIVE`, roomId: conn.roomId || undefined } as Draft, ...pending]);
       pending = [];
       this.silenceTimer = setInterval(() => {
         if (this.live && this.conn === conn && Date.now() - this.lastActivity > this.opts.silenceMs) {

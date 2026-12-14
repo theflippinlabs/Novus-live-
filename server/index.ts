@@ -19,6 +19,7 @@ import { MemoryRepository } from "./persistence/MemoryRepository";
 import { OWNER_TENANT, type Repository } from "./persistence/Repository";
 import type { LiveEvent } from "../shared/types";
 import { SupabaseRepository } from "./persistence/SupabaseRepository";
+import { stitchCutLives } from "./repairs/stitchCutLives";
 import { MockLiveAdapter } from "./platform/MockLiveAdapter";
 import { TikTokAdapter } from "./platform/TikTokAdapter";
 import { defaultConnectionFactory, TikTokLiveWatcher } from "./platform/TikTokLiveWatcher";
@@ -51,6 +52,8 @@ async function main() {
     try {
       await supa.init();
       repo = supa;
+      // One-off: LIVEs cut by the 2026-12-13 redeploys become one history entry each again.
+      void stitchCutLives(supa).catch((e) => console.error(`[novus] stitch: ${e instanceof Error ? e.message : e}`));
     } catch (err) {
       console.error(`[novus] Supabase unavailable, falling back to memory: ${err instanceof Error ? err.message : err}`);
     }

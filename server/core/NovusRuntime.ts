@@ -37,6 +37,7 @@ import { runAction, type ModerationActionAdapter } from "../actions/ModerationAc
 import { AIQueue, type AIQueueOptions } from "../ai/AIQueue";
 import type { AIProvider, AIReviewItem, AIVerdict } from "../ai/AIProvider";
 import { Analytics } from "../analytics/Analytics";
+import { mergeSummaries } from "../analytics/merge";
 import { buildReportMarkdown } from "../analytics/report";
 import { safetyCounts, severityAtLeast } from "../platform/safetyEvents";
 import { analyzeSafetyEvent, buildSafetyContext, SAFETY_WINDOW_MS, type FeedItem } from "./safetyContext";
@@ -80,6 +81,9 @@ const ALERT_MERGE_WINDOW_MS = 10 * 60_000;
 const DEMO_MUTE_MS = 5 * 60_000;
 // How often a running LIVE's report is re-saved, so history survives a server restart.
 const REPORT_SAVE_MS = 60_000;
+/** The same TikTok room seen again within this time continues the same history entry. */
+const RESUME_WITHIN_MS = 6 * 3600_000;
+const RESUME_UNKNOWN_ROOM_MS = 3 * 60_000;
 
 interface ViewerState {
   viewer: ViewerRef;
@@ -154,6 +158,8 @@ export class NovusRuntime {
   private giftsByName = new Map<string, { name: string; count: number; diamonds: number }>();
   private diamonds = 0;
   private lastReportSave = 0;
+  /** Saved statistics of the earlier part of a LIVE this session continues (see resumable). */
+  private resumedFrom: AnalyticsSummary | null = null;
 
   readonly context = new ViewerContextStore();
   readonly room = new RoomContext();
@@ -242,22 +248,52 @@ export class NovusRuntime {
     this.insights.streamerName = this.settings.streamerName;
   }
 
-  async startSession(source: LiveSessionInfo["source"], platform: PlatformId, title: string): Promise<LiveSessionInfo> {
+  async startSession(source: LiveSessionInfo["source"], platform: PlatformId, title: string, roomId?: string): Promise<LiveSessionInfo> {
     if (this.session?.status === "live") await this.endSession();
     this.resetLiveState();
-    this.session = {
-      id: `ses_${this.now().toString(36)}_${randomUUID().slice(0, 6)}`,
-      platform,
-      source,
-      title,
-      ...(this.deps.account ? { account: this.deps.account.toLowerCase() } : {}),
-      status: "live",
-      startedAt: this.now(),
-    };
+    const resumed = await this.resumable(source, roomId);
+    this.resumedFrom = resumed?.analytics ?? null;
+    this.session = resumed
+      ? { ...resumed.session, title, status: "live", endedAt: undefined, roomId: resumed.session.roomId ?? roomId }
+      : {
+          id: `ses_${this.now().toString(36)}_${randomUUID().slice(0, 6)}`,
+          platform,
+          source,
+          title,
+          ...(this.deps.account ? { account: this.deps.account.toLowerCase() } : {}),
+          ...(roomId ? { roomId } : {}),
+          status: "live",
+          startedAt: this.now(),
+        };
+    if (resumed) (this.deps.log ?? console.log)(`[novus] @${this.session.account}: same TikTok LIVE (room ${roomId}) — continuing its history entry`);
     await this.deps.repo.saveSession(this.session).catch((e) => this.persistError(e));
     this.deps.hub?.pushExtras({ reset: true, session: this.session });
-    this.fire(() => this.deps.events?.liveStarted?.(this.session!));
+    // A continued LIVE was already announced ("LIVE started" notifications).
+    if (!resumed) this.fire(() => this.deps.events?.liveStarted?.(this.session!));
     return this.session;
+  }
+
+  /**
+   * The followed account's last LIVE when this one is the same TikTok LIVE (same room) seen again —
+   * after a server restart or a dropped connection — so it continues that history entry instead
+   * of starting a new one. Its saved statistics are added to the running ones.
+   */
+  private async resumable(source: LiveSessionInfo["source"], roomId?: string): Promise<{ session: LiveSessionInfo; analytics: AnalyticsSummary | null } | null> {
+    if (source !== "tiktok" || !roomId || !this.deps.account) return null;
+    try {
+      const [prev] = await this.deps.repo.listSessions(1, { account: this.deps.account });
+      if (!prev || prev.source !== "tiktok") return null;
+      const report = await this.deps.repo.getReport(prev.id);
+      // An entry left "live" by a stopped server ends at its last saved report (saved every minute).
+      const gap = this.now() - (prev.endedAt ?? report?.generatedAt ?? prev.startedAt);
+      // Same room: the same LIVE. An entry saved before room ids were kept: back within 3 min.
+      const same = prev.roomId ? prev.roomId === roomId && gap <= RESUME_WITHIN_MS : gap <= RESUME_UNKNOWN_ROOM_MS;
+      if (!same) return null;
+      return { session: prev, analytics: report?.analytics ?? null };
+    } catch (e) {
+      this.persistError(e);
+      return null;
+    }
   }
 
   async endSession(): Promise<StreamReport | null> {
@@ -296,7 +332,8 @@ export class NovusRuntime {
     if (this.deps.account && !startsStream && (!this.session || this.session.status !== "live")) return 0;
     if (!this.session || this.session.status !== "live" || this.session.source === "demo" || startsStream) {
       const title = (first?.type === "stream_status" && first.title) || (platform === "tiktok" ? "TikTok LIVE" : "External LIVE");
-      await this.startSession(platform === "tiktok" ? "tiktok" : "external", platform, title);
+      const roomId = first?.type === "stream_status" ? first.roomId : undefined;
+      await this.startSession(platform === "tiktok" ? "tiktok" : "external", platform, title, roomId);
     }
     const sessionId = this.session!.id;
     let n = 0;
@@ -1212,6 +1249,12 @@ export class NovusRuntime {
   }
 
   analyticsSummary(): AnalyticsSummary {
+    const own = this.ownSummary();
+    // A LIVE continued after a restart: the part saved before is added in.
+    return this.resumedFrom ? mergeSummaries(this.resumedFrom, own) : own;
+  }
+
+  private ownSummary(): AnalyticsSummary {
     const alerts = [...this.alerts.values()];
     const responseTimes = this.actions.filter((a) => a.responseTimeMs !== undefined && a.adapter !== "novus-ai").map((a) => a.responseTimeMs!);
     const buckets = this.analytics.series();
