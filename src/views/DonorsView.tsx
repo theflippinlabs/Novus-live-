@@ -50,6 +50,8 @@ const TX = {
     perLiveHist: "Gifts LIVE by LIVE",
     allGifts: "Everything they sent",
     paid: "Diamonds = coins the viewer paid for their gifts.",
+    sheetPdf: "Download the full sheet (PDF)",
+    sheetFailed: "Could not create the PDF",
     advice: {
       new: "New donor: thank them by name on the next LIVE and follow them back — the second gift is the one that makes a regular.",
       active: "Regular donor: keep thanking them during the LIVE; a shout-out when they arrive keeps them coming.",
@@ -97,6 +99,8 @@ const TX = {
     perLiveHist: "Ses dons LIVE par LIVE",
     allGifts: "Tout ce qu'il a envoyé",
     paid: "Diamants = pièces que le spectateur a payées pour ses cadeaux.",
+    sheetPdf: "Télécharger la fiche complète (PDF)",
+    sheetFailed: "Impossible de créer le PDF",
     advice: {
       new: "Nouveau donateur : remercie-le par son nom au prochain LIVE et suis-le en retour — c'est le 2e cadeau qui en fait un habitué.",
       active: "Donateur régulier : continue de le remercier en LIVE ; un mot quand il arrive le fait revenir.",
@@ -183,8 +187,26 @@ function DonorPodium({ donors, lang, onOpen }: { donors: DonorSummary[]; lang: L
   );
 }
 
-function DonorSheet({ d, onClose, lang }: { d: DonorSummary; onClose: () => void; lang: Lang }) {
+function DonorSheet({ d, onClose, lang, days, account }: { d: DonorSummary; onClose: () => void; lang: Lang; days: number; account: string }) {
   const tx = TX[lang];
+  const [busy, setBusy] = useState(false);
+  const [ready, setReady] = useState<File | null>(null);
+  const downloadPdf = async () => {
+    setBusy(true);
+    setReady(null);
+    try {
+      const file = await fetchExport(`/donors/${encodeURIComponent(d.viewer.id)}/sheet.pdf?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}&lang=${lang}`, "novus-live-donateur.pdf");
+      try {
+        await saveFile(file);
+      } catch {
+        setReady(file);
+      }
+    } catch {
+      toast(tx.sheetFailed, "warn");
+    } finally {
+      setBusy(false);
+    }
+  };
   const locale = lang === "fr" ? "fr-FR" : "en-GB";
   const n = (v: number) => v.toLocaleString(locale);
   const date = (t: number) => new Date(t).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
@@ -328,6 +350,15 @@ function DonorSheet({ d, onClose, lang }: { d: DonorSummary; onClose: () => void
           </div>
         </div>
       ))}
+
+      <button className="btn gold block" style={{ marginTop: 16 }} onClick={() => void downloadPdf()} disabled={busy}>
+        {busy ? tx.preparing : `⤓ ${tx.sheetPdf}`}
+      </button>
+      {ready ? (
+        <button className="btn block" style={{ marginTop: 8 }} onClick={() => void saveFile(ready).then(() => setReady(null))}>
+          {tx.ready} · {ready.name}
+        </button>
+      ) : null}
 
       <div className="small muted" style={{ marginTop: 12 }}>{tx.paid}</div>
       <div className="small muted" style={{ marginTop: 4 }}>
@@ -528,7 +559,7 @@ export function DonorsView() {
         </>
       ) : null}
 
-      {open ? <DonorSheet d={open} onClose={() => setOpen(null)} lang={lang} /> : null}
+      {open ? <DonorSheet d={open} onClose={() => setOpen(null)} lang={lang} days={days} account={account} /> : null}
     </>
   );
 }

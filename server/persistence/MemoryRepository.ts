@@ -170,6 +170,10 @@ export class MemoryRepository implements Repository {
     return (this.state.safety ?? []).filter((e) => ids.has(e.sessionId)).sort((a, b) => a.timestamp - b.timestamp);
   }
 
+  async donorLedger(viewerId: string, sinceMs?: number, accounts?: string[]): Promise<GiftLedgerRow[]> {
+    return (await this.giftLedger(sinceMs)).filter((r) => r.viewerId === viewerId && (!accounts || (r.account !== null && accounts.includes(r.account))));
+  }
+
   async giftLedger(sinceMs?: number, account?: string): Promise<GiftLedgerRow[]> {
     return (this.state.gifts ?? []).filter((r) => (!sinceMs || r.lastAt >= sinceMs) && (!account || r.account === account)).map((r) => ({ ...r }));
   }

@@ -100,6 +100,24 @@ export class SupabaseRepository implements Repository {
     };
   }
 
+  async donorLedger(viewerId: string, sinceMs?: number, accounts?: string[]): Promise<GiftLedgerRow[]> {
+    type Tuple = [string, string | null, string | null, string | null, string | null, string, string, number, number, number, number];
+    const data = await this.check<Tuple[]>(this.db.rpc("donor_ledger", { p_tenant: this.tenant, p_viewer: viewerId, p_since: iso(sinceMs), p_accounts: accounts ?? null }), "donorLedger");
+    return (data ?? []).map((t) => ({
+      viewerId: t[0],
+      username: t[1] ?? t[0],
+      displayName: t[2] ?? undefined,
+      avatarUrl: t[3] ?? undefined,
+      account: t[4],
+      sessionId: t[5],
+      giftName: t[6],
+      gifts: Number(t[7]),
+      diamonds: Number(t[8]),
+      firstAt: Number(t[9]),
+      lastAt: Number(t[10]),
+    }));
+  }
+
   async giftLedger(sinceMs?: number, account?: string): Promise<GiftLedgerRow[]> {
     // One call returning the whole ledger as JSON; the paged read below is kept for a database
     // that does not have the function yet.

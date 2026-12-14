@@ -47,6 +47,7 @@ import { MAIN_ROOM, tiktokRoomId, type Room, type RoomRegistry } from "./core/Ro
 import { ChatSendError, EulerChatSender } from "./chat/EulerChat";
 import { chatCsv, chatTxt, HistoryService } from "./history/History";
 import { buildReportPdf } from "./reports/pdf";
+import { buildDonorPdf } from "./reports/donorPdf";
 import { OWNER_TENANT } from "./persistence/Repository";
 import { BillingError, BillingService } from "./billing/Billing";
 import { MemoryBillingStore } from "./billing/Store";
@@ -56,7 +57,7 @@ import { ResendMailer, type Mailer } from "./mail/Mailer";
 import { recoveryMail } from "./mail/templates";
 import { privacyPage, supportPage } from "./legal/privacy";
 import { deriveInsights } from "./analytics/insights";
-import { directoryFromData, directoryFromLedger, donorsCsv } from "./analytics/donors";
+import { buildDonors, directoryFromData, directoryFromLedger, donorsCsv } from "./analytics/donors";
 import { buildLeaderboard } from "./analytics/leaderboard";
 import { goalProgress } from "./analytics/goals";
 import { DEFAULT_PREFS, type PushOwner, type PushService } from "./push/Push";
@@ -1333,6 +1334,34 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
         res.setHeader("Content-Encoding", "gzip");
         res.send(await gzipAsync(body));
       } else res.send(body);
+    }),
+  );
+
+  /** One donor's full sheet as a PDF: every LIVE and gift of the period (`?days`, `?account`). */
+  api.get(
+    "/donors/:viewerId/sheet.pdf",
+    rateLimit("pdf", 20),
+    h(async (req, res) => {
+      need(req, "history");
+      const viewerId = param(req, "viewerId");
+      const days = Number(req.query.days);
+      const since = Math.max(historyCutoff(req), days > 0 && days <= 3650 ? Date.now() - days * 24 * 3600 * 1000 : 0);
+      const account = typeof req.query.account === "string" && /^[\w.]{1,64}$/.test(req.query.account) ? req.query.account.toLowerCase() : undefined;
+      const p = principal(req);
+      const own = p.kind === "member" && p.member.accounts ? p.member.accounts : undefined;
+      if (account && own && !own.includes(account)) throw new HttpError(404, "room_not_found");
+      const accounts = account ? [account] : own;
+      const rows = await sp(req).rooms.main.runtime.repository.donorLedger(viewerId, since || undefined, accounts);
+      const donor = buildDonors(rows).donors[0];
+      if (!donor) throw new HttpError(404, "donor_not_found");
+      const totals = (await donorsFor(req, { maxLimit: 1, defaultLimit: 1 })).totals;
+      useExport(req);
+      const pdf = await buildDonorPdf({ donor, rows, allDiamonds: totals.diamonds, lang: langOf(req), timeZone, logo: reportLogo(), days: days > 0 ? days : 0, account });
+      const slug = donor.viewer.username.normalize("NFKD").replace(/[^\w.-]+/g, "-").slice(0, 40) || "donateur";
+      res.setHeader("Content-Type", "application/pdf");
+      res.setHeader("Content-Disposition", `attachment; filename="novus-live-donateur-${slug}-${new Date().toISOString().slice(0, 10)}.pdf"`);
+      res.setHeader("Cache-Control", "no-store");
+      res.send(pdf);
     }),
   );
 

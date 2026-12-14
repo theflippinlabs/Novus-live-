@@ -91,6 +91,13 @@ describe("Donor directory API", () => {
     expect(none.totals.donors).toBe(1);
     expect((await request(app).get("/api/donors?status=lost").expect(200)).body.donors).toHaveLength(0);
 
+    // A donor's full sheet as a PDF; an unknown donor is a 404.
+    const sheet = await request(app).get("/api/donors/king/sheet.pdf?lang=fr").buffer(true).expect(200);
+    expect(sheet.headers["content-type"]).toMatch(/application\/pdf/);
+    expect(sheet.headers["content-disposition"]).toContain("novus-live-donateur-king");
+    expect(Buffer.from(sheet.body).subarray(0, 4).toString()).toBe("%PDF");
+    await request(app).get("/api/donors/nobody/sheet.pdf").expect(404);
+
     const csv = await request(app).get("/api/donors.csv").expect(200);
     expect(csv.headers["content-type"]).toMatch(/text\/csv/);
     expect(csv.text).toContain("king");
