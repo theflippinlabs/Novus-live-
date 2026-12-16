@@ -158,7 +158,7 @@ export function VideoCard({ sessionId, initial, heading }: { sessionId: string; 
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     if (nav.canShare?.({ files: [file] })) {
       try {
-        await nav.share({ files: [file], title: file.name });
+        await nav.share({ files: [file] }); // no title: iOS would also share it as text
         return;
       } catch (e) {
         if (e instanceof DOMException && e.name === "AbortError") return;

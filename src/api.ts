@@ -178,8 +178,11 @@ export async function fetchExport(path: string, fallbackName: string): Promise<F
   if (!res.ok) throw new ApiError(res.status, `http_${res.status}`);
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1] ?? fallbackName;
   const blob = await res.blob();
-  return new File([blob], name, { type: blob.type || "application/octet-stream" });
+  return new File([blob], name, { type: blob.type || typeFromName(name) });
 }
+
+const typeFromName = (name: string): string =>
+  ({ pdf: "application/pdf", csv: "text/csv", json: "application/json", zip: "application/zip" })[name.split(".").pop()?.toLowerCase() ?? ""] ?? "application/octet-stream";
 
 /** Share (mobile) or download (desktop). Throws "needs_tap" when the browser wants a new user gesture. */
 export async function saveFile(file: File): Promise<void> {
@@ -187,7 +190,9 @@ export async function saveFile(file: File): Promise<void> {
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
   if (mobile && nav.canShare?.({ files: [file] })) {
     try {
-      await nav.share({ files: [file], title: file.name });
+      // The file only: with a title, iOS also shares that text, and apps such as Messages or
+      // Claude then keep the text (a .txt holding the file name) instead of the file.
+      await nav.share({ files: [file] });
       return;
     } catch (e) {
       if ((e as DOMException)?.name === "AbortError") return;
