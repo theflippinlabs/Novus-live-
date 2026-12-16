@@ -59,6 +59,8 @@ export function serialized<T>(fn: () => Promise<T>): Promise<T> {
 interface RoomIdConfig {
   skipFetchRoomInfoFromHtmlRoute: boolean;
   skipFetchRoomInfoFromApiLiveRoute: boolean;
+  /** Present on the library's config: kept on (no Euler call) except for Novus' own rate-limited lookup. */
+  skipFetchRoomIdFromEulerRoute?: boolean;
 }
 
 /*
@@ -70,10 +72,17 @@ interface RoomIdConfig {
  *   so a room that showed no activity is not signed again; a new LIVE has a new room id.
  * - Euler's room-id lookup (for that same stale-page case) runs at most every few minutes
  *   per account instead of on every poll.
+ * - TikTok's own room-id lookups are free; the library's Euler fallback is switched off for
+ *   them (it ran on every poll of every account TikTok does not answer for). Euler is asked
+ *   only by the rate-limited lookup below, shared by every space following the account.
+ * - A handle TikTok and Euler both say does not exist is looked up again only hourly.
  * - Once Euler says the day's quota is spent, nobody signs until a probe gets through.
  */
 const DEAD_ROOM_MS = 12 * 3600_000;
 const EULER_LOOKUP_MS = 5 * 60_000;
+const UNKNOWN_HANDLE_MS = 60 * 60_000;
+/** TikTok answered "offline" (true most of the time): its page is double-checked with Euler less often. */
+const OFFLINE_RECHECK_MS = 10 * 60_000;
 const QUOTA_PAUSE_MS = 30 * 60_000;
 const deadRooms = new Map<string, Map<string, number>>();
 const lastEulerLookup = new Map<string, number>();
@@ -100,6 +109,9 @@ export function resetConnectState(): void {
   lastEulerLookup.clear();
   quotaPausedUntil = 0;
 }
+
+const isUnknownHandle = (err: unknown): boolean => /does not serve the handle|user_not_found/i.test(describeError(err));
+const noRoomId = (err: unknown): boolean => /Failed to retrieve Room ID from all sources/i.test(describeError(err));
 
 const isDayQuota = (err: unknown): boolean => /rate_limit_account_day|reached the rate limit for your plan/i.test(describeError(err));
 
@@ -142,47 +154,56 @@ export async function connectWithFallback(
     }
   };
 
-  const eulerRetry = async (stale: string | undefined, err: unknown): Promise<unknown> => {
-    if (now() - (lastEulerLookup.get(key) ?? -Infinity) < EULER_LOOKUP_MS) throw err;
+  const eulerRetry = async (stale: string | undefined, err: unknown, every = EULER_LOOKUP_MS): Promise<unknown> => {
+    if (now() - (lastEulerLookup.get(key) ?? -Infinity) < every) throw err;
     lastEulerLookup.set(key, now());
     let fresh: string | undefined;
+    const hasEulerSwitch = "skipFetchRoomIdFromEulerRoute" in cfg;
     try {
       cfg.skipFetchRoomInfoFromHtmlRoute = true;
       cfg.skipFetchRoomInfoFromApiLiveRoute = true;
+      if (hasEulerSwitch) cfg.skipFetchRoomIdFromEulerRoute = false;
       fresh = await conn.fetchRoomId();
     } catch (e) {
+      // A handle that does not exist (renamed, deleted): no point asking every 5 minutes.
+      if (isUnknownHandle(e)) lastEulerLookup.set(key, now() + UNKNOWN_HANDLE_MS - EULER_LOOKUP_MS);
       log?.(`[tiktok] @${username}: offline per TikTok (room ${stale || "none"}); Euler lookup failed: ${describeError(e)}`);
       throw err;
     } finally {
       cfg.skipFetchRoomInfoFromHtmlRoute = false;
       cfg.skipFetchRoomInfoFromApiLiveRoute = false;
+      if (hasEulerSwitch) cfg.skipFetchRoomIdFromEulerRoute = true;
     }
     if (!fresh || fresh === stale || dead?.has(fresh)) throw err;
     log?.(`[tiktok] @${username}: TikTok page had stale room ${stale}; retrying with room ${fresh}`);
     return signed(fresh);
   };
 
-  // Always start from TikTok's own lookups enabled.
+  // Always start from TikTok's own (free) lookups enabled, Euler's off.
   cfg.skipFetchRoomInfoFromHtmlRoute = false;
   cfg.skipFetchRoomInfoFromApiLiveRoute = false;
+  if ("skipFetchRoomIdFromEulerRoute" in cfg) cfg.skipFetchRoomIdFromEulerRoute = true;
   // A known dead room: find TikTok's room id first (the connection would look it up anyway)
   // and do not sign it again.
   let roomId: string | undefined;
   if (dead?.size) {
     roomId = await conn.fetchRoomId().catch(() => undefined);
-    if (roomId && dead.has(roomId)) return eulerRetry(roomId, notLive(roomId));
+    if (roomId && dead.has(roomId)) return eulerRetry(roomId, notLive(roomId), OFFLINE_RECHECK_MS);
   }
   try {
     return await signed(roomId);
   } catch (err) {
-    if (!isOffline(err)) throw err;
-    return eulerRetry(conn.roomId, err);
+    // Offline per TikTok (maybe a stale page), or TikTok did not answer at all: Euler, rate-limited.
+    if (!isOffline(err) && !noRoomId(err)) throw err;
+    return eulerRetry(conn.roomId, err, isOffline(err) ? OFFLINE_RECHECK_MS : EULER_LOOKUP_MS);
   }
 }
 
 export function defaultConnectionFactory(signApiKey?: string, log?: (m: string) => void, session?: { sessionId: string; ttTargetIdc: string }): ConnectionFactory {
   return async (username) => {
     const mod = await import("tiktok-live-connector");
+    // Euler's room-id fallback only through connectWithFallback's rate-limited lookup.
+    mod.RoomIdRouteConfig.skipFetchRoomIdFromEulerRoute = true;
     const conn = new mod.TikTokLiveConnection(username, {
       ...(signApiKey ? { signApiKey } : {}),
       processInitialData: false,

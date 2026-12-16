@@ -291,7 +291,7 @@ describe("TikTok connect fallback", () => {
     expect(cfg).toEqual({ skipFetchRoomInfoFromHtmlRoute: false, skipFetchRoomInfoFromApiLiveRoute: false });
   });
 
-  it("asks Euler for the room id at most every 5 minutes per account", async () => {
+  it("double-checks an offline answer with Euler at most every 10 minutes per account", async () => {
     const cfg = { skipFetchRoomInfoFromHtmlRoute: false, skipFetchRoomInfoFromApiLiveRoute: false };
     let lookups = 0;
     const conn = {
@@ -304,9 +304,59 @@ describe("TikTok connect fallback", () => {
     await expect(connectWithFallback(conn, cfg, "quiet", undefined, now)).rejects.toThrow(/isn't online/);
     t += 60_000;
     await expect(connectWithFallback(conn, cfg, "quiet", undefined, now)).rejects.toThrow(/isn't online/);
+    t += 5 * 60_000;
+    await expect(connectWithFallback(conn, cfg, "quiet", undefined, now)).rejects.toThrow(/isn't online/);
     expect(lookups).toBe(1);
     t += 5 * 60_000;
     await expect(connectWithFallback(conn, cfg, "quiet", undefined, now)).rejects.toThrow(/isn't online/);
+    expect(lookups).toBe(2);
+  });
+
+  it("keeps the library's Euler room-id fallback off, except for the rate-limited lookup", async () => {
+    const cfg = { skipFetchRoomInfoFromHtmlRoute: false, skipFetchRoomInfoFromApiLiveRoute: false, skipFetchRoomIdFromEulerRoute: false };
+    const eulerOnAt: boolean[] = [];
+    const signed: (string | undefined)[] = [];
+    const conn = {
+      roomId: "",
+      async connect(roomId?: string) {
+        // TikTok did not answer: the library's own lookup must not have asked Euler.
+        if (!roomId) {
+          expect(cfg.skipFetchRoomIdFromEulerRoute).toBe(true);
+          throw new Error("Failed to retrieve Room ID from all sources. [[fetchRoomInfoHtmlRoute] blocked]");
+        }
+        signed.push(roomId);
+        return { roomId };
+      },
+      fetchRoomId: async () => (eulerOnAt.push(!cfg.skipFetchRoomIdFromEulerRoute), "live-room"),
+    };
+    let t = 9_000_000;
+    const now = () => t;
+    await connectWithFallback(conn, cfg, "blocked.page", undefined, now);
+    expect(signed).toEqual(["live-room"]);
+    expect(eulerOnAt).toEqual([true]);
+    expect(cfg.skipFetchRoomIdFromEulerRoute).toBe(true);
+    // Within 5 minutes: no second Euler lookup.
+    t += 60_000;
+    await expect(connectWithFallback(conn, cfg, "blocked.page", undefined, now)).rejects.toThrow(/all sources/);
+    expect(eulerOnAt).toHaveLength(1);
+  });
+
+  it("asks Euler about a handle that does not exist only once an hour", async () => {
+    const cfg = { skipFetchRoomInfoFromHtmlRoute: false, skipFetchRoomInfoFromApiLiveRoute: false, skipFetchRoomIdFromEulerRoute: true };
+    let lookups = 0;
+    const conn = {
+      roomId: "",
+      connect: async () => Promise.reject(new Error("Failed to retrieve Room ID from all sources. [[fetchRoomInfoApiLiveRoute] API Error 19881007 (user_not_found)]")),
+      fetchRoomId: async () => (lookups++, Promise.reject(new Error('TikTok does not serve the handle "gone"'))),
+    };
+    let t = 20_000_000;
+    const now = () => t;
+    await expect(connectWithFallback(conn, cfg, "gone", undefined, now)).rejects.toThrow(/all sources/);
+    t += 10 * 60_000;
+    await expect(connectWithFallback(conn, cfg, "gone", undefined, now)).rejects.toThrow(/all sources/);
+    expect(lookups).toBe(1);
+    t += 51 * 60_000;
+    await expect(connectWithFallback(conn, cfg, "gone", undefined, now)).rejects.toThrow(/all sources/);
     expect(lookups).toBe(2);
   });
 
