@@ -157,6 +157,27 @@ const mainOnly = (room: Room): Room => {
   return room;
 };
 
+/**
+ * A viewer's TikTok picture for a PDF: only from TikTok's image servers (https), small, and
+ * only JPEG/PNG (what PDFKit reads; TikTok often serves WebP, then the PDF shows initials).
+ */
+export async function tiktokAvatar(url: string | undefined, fetchImpl: typeof fetch = fetch): Promise<Buffer | undefined> {
+  if (!url) return undefined;
+  try {
+    const u = new URL(url);
+    if (u.protocol !== "https:" || !/(^|\.)(tiktokcdn(-[a-z]+)?\.com|ibyteimg\.com|byteimg\.com)$/i.test(u.hostname)) return undefined;
+    const res = await fetchImpl(u, { signal: AbortSignal.timeout(3000), redirect: "error" });
+    if (!res.ok) return undefined;
+    const buf = Buffer.from(await res.arrayBuffer());
+    if (buf.length > 2_000_000) return undefined;
+    const jpeg = buf[0] === 0xff && buf[1] === 0xd8;
+    const png = buf.subarray(0, 4).toString("hex") === "89504e47";
+    return jpeg || png ? buf : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces: spaceList, billing: billingDep, provisionSpace, mailer = new ResendMailer({}), aiCost = new AnthropicCostReport({}), push, video, subtitlesHttp }: AppDeps) {
   // The hashed app bundle currently served (e.g. "index-0YX36Sc8.js"): lets installed apps notice a new version.
   const build = (() => {
@@ -1356,7 +1377,8 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
       if (!donor) throw new HttpError(404, "donor_not_found");
       const totals = (await donorsFor(req, { maxLimit: 1, defaultLimit: 1 })).totals;
       useExport(req);
-      const pdf = await buildDonorPdf({ donor, rows, allDiamonds: totals.diamonds, lang: langOf(req), timeZone, logo: reportLogo(), days: days > 0 ? days : 0, account });
+      const avatar = await tiktokAvatar(donor.viewer.avatarUrl);
+      const pdf = await buildDonorPdf({ donor, rows, allDiamonds: totals.diamonds, lang: langOf(req), timeZone, logo: reportLogo(), avatar, days: days > 0 ? days : 0, account });
       const slug = donor.viewer.username.normalize("NFKD").replace(/[^\w.-]+/g, "-").slice(0, 40) || "donateur";
       res.setHeader("Content-Type", "application/pdf");
       res.setHeader("Content-Disposition", `attachment; filename="novus-live-donateur-${slug}-${new Date().toISOString().slice(0, 10)}.pdf"`);
