@@ -6,6 +6,48 @@ import { refreshChatSender } from "../chatSender";
 import { useCan } from "../permissions";
 import { setState, toast, useStore } from "../store";
 
+/*
+ * When Euler refuses to send (its paid add-on is missing), the button turns into
+ * "Copy & open TikTok": one tap copies the warning and opens the LIVE in TikTok, where it
+ * only has to be pasted. Remembered for 12 h, then a direct send is tried again.
+ */
+const PLAN_KEY = "novus.chatPlanRefusedAt";
+const PLAN_RETRY_MS = 12 * 3600_000;
+let planRefusedAt = (() => {
+  try {
+    return Number(localStorage.getItem(PLAN_KEY)) || 0;
+  } catch {
+    return 0;
+  }
+})();
+const notePlanRefused = () => {
+  planRefusedAt = Date.now();
+  try {
+    localStorage.setItem(PLAN_KEY, String(planRefusedAt));
+  } catch {
+    /* private mode: remembered until reload */
+  }
+};
+
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    // Older WebViews: a hidden textarea and execCommand.
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return ok;
+  }
+}
+
 /**
  * One-tap "Send in chat" for a suggested warning. Shown only in a followed account's
  * room, during its LIVE, once the moderator connected their TikTok account. Nothing is
@@ -20,8 +62,24 @@ export function SendToChatButton({ record, text, onSent }: { record: ActionRecor
   const allowed = useCan("send_chat");
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(Boolean(record.sentToChatAt));
+  const [manual, setManual] = useState(() => Date.now() - planRefusedAt < PLAN_RETRY_MS);
 
   if (!allowed || !sender?.connected || !room.startsWith("tt:") || !live) return null;
+  const account = room.slice(3);
+
+  // Copy, then open the LIVE in TikTok (both inside the tap, as iOS requires).
+  const copyAndOpen = () => {
+    void copyText(text).then((ok) => toast(ok ? t("copiedOpenTikTok") : t("copyFailed"), ok ? "ok" : "warn"));
+    window.open(`https://www.tiktok.com/@${encodeURIComponent(account)}/live`, "_blank", "noopener");
+  };
+  if (manual)
+    return (
+      <>
+        <button className="btn gold sm" onClick={copyAndOpen}>
+          ⧉ {t("copyOpenTikTok")}
+        </button>{" "}
+      </>
+    );
   if (sent)
     return (
       <span className="small" style={{ color: "var(--gold)" }}>
@@ -39,7 +97,11 @@ export function SendToChatButton({ record, text, onSent }: { record: ActionRecor
       if (next) onSent?.(next);
     } catch (e) {
       const code = e instanceof ApiError ? e.code : "internal_error";
-      toast(errorText(code, lang), "warn");
+      if (code === "chat_plan_required") {
+        notePlanRefused();
+        setManual(true);
+        toast(t("chatPlanManual"), "warn");
+      } else toast(errorText(code, lang), "warn");
       if (code === "chat_session_expired" || code === "chat_not_connected") void refreshChatSender();
     } finally {
       setBusy(false);
