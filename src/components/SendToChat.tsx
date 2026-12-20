@@ -7,9 +7,9 @@ import { useCan } from "../permissions";
 import { setState, toast, useStore } from "../store";
 
 /*
- * When Euler refuses to send (its paid add-on is missing), the button turns into
- * "Copy & open TikTok": one tap copies the warning and opens the LIVE in TikTok, where it
- * only has to be pasted. Remembered for 12 h, then a direct send is tried again.
+ * When Euler refuses to send (its paid add-on is missing), "Copy & open TikTok" appears next
+ * to "Send in chat": one tap copies the warning and opens the LIVE in TikTok, where it only
+ * has to be pasted. Shown for 12 h after the last refusal; "Send in chat" always stays.
  */
 const PLAN_KEY = "novus.chatPlanRefusedAt";
 const PLAN_RETRY_MS = 12 * 3600_000;
@@ -72,14 +72,6 @@ export function SendToChatButton({ record, text, onSent }: { record: ActionRecor
     void copyText(text).then((ok) => toast(ok ? t("copiedOpenTikTok") : t("copyFailed"), ok ? "ok" : "warn"));
     window.open(`https://www.tiktok.com/@${encodeURIComponent(account)}/live`, "_blank", "noopener");
   };
-  if (manual)
-    return (
-      <>
-        <button className="btn gold sm" onClick={copyAndOpen}>
-          ⧉ {t("copyOpenTikTok")}
-        </button>{" "}
-      </>
-    );
   if (sent)
     return (
       <span className="small" style={{ color: "var(--gold)" }}>
@@ -108,11 +100,20 @@ export function SendToChatButton({ record, text, onSent }: { record: ActionRecor
     }
   };
 
+  // "Send in chat" always stays; after a refusal for the missing Euler add-on,
+  // "Copy & open TikTok" is offered next to it.
   return (
     <>
       <button className="btn gold sm" onClick={send} disabled={busy} title={sender.username ? `@${sender.username}` : undefined}>
         {busy ? "…" : `➤ ${t("sendInChat")}`}
       </button>{" "}
+      {manual ? (
+        <>
+          <button className="btn sm" onClick={copyAndOpen}>
+            ⧉ {t("copyOpenTikTok")}
+          </button>{" "}
+        </>
+      ) : null}
     </>
   );
 }
