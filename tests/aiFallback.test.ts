@@ -79,4 +79,27 @@ describe("OpenAI provider", () => {
     const refused = new OpenAIProvider({ apiKey: "k", model: "gpt-5-mini", http: (async () => new Response(JSON.stringify({ error: { message: "You exceeded your current quota" } }), { status: 429 })) as unknown as typeof fetch });
     await expect(refused.copilot(req)).rejects.toThrow("openai 429");
   });
+
+  it("moves to the next model when OpenAI retired one, and drops reasoning_effort if refused", async () => {
+    const models: unknown[] = [];
+    const http = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      models.push([body.model, body.reasoning_effort ?? null]);
+      if (body.model === "gpt-5-mini") return new Response(JSON.stringify({ error: { message: "The model `gpt-5-mini` has been deprecated" } }), { status: 404 });
+      if (body.reasoning_effort) return new Response(JSON.stringify({ error: { message: "Unsupported parameter: 'reasoning_effort'" } }), { status: 400 });
+      return new Response(JSON.stringify({ choices: [{ message: { content: "ok" } }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const p = new OpenAIProvider({ apiKey: "k", model: "gpt-5-mini", http });
+    expect(await p.copilot(req)).toBe("ok");
+    expect(p.model).toBe("gpt-6.1-terra");
+    expect(models).toEqual([
+      ["gpt-5-mini", "low"],
+      ["gpt-6.1-terra", "low"],
+      ["gpt-6.1-terra", null],
+    ]);
+    // Remembered: the next call goes straight to the working model, without reasoning_effort.
+    models.length = 0;
+    await p.copilot(req);
+    expect(models).toEqual([["gpt-6.1-terra", null]]);
+  });
 });

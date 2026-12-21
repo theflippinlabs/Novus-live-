@@ -11,7 +11,7 @@ const API = "https://api.openai.com/v1/chat/completions";
 
 export interface OpenAIProviderOptions {
   apiKey: string;
-  /** OPENAI_MODEL, gpt-5-mini by default (cheap, fast enough for a LIVE). */
+  /** OPENAI_MODEL, gpt-6.1-terra by default (gpt-5-mini's replacement, shut down 2026-12-11). */
   model: string;
   timeoutMs?: number;
   http?: typeof fetch;
@@ -19,12 +19,29 @@ export interface OpenAIProviderOptions {
 
 type Message = { role: "system" | "user" | "assistant"; content: string };
 
+/**
+ * Tried in turn when OpenAI says a model was retired or does not exist, so a deprecation
+ * does not silently switch the back-up AI off.
+ */
+export const OPENAI_FALLBACK_MODELS = ["gpt-6.1-terra", "gpt-6-luna", "gpt-4.1-mini"];
+
+const modelGone = (status: number, message: string) =>
+  status === 404 || /model\b.*(deprecated|does not exist|not found|retired|shut ?down|no longer)/i.test(message);
+const effortRefused = (status: number, message: string) => status === 400 && /reasoning_effort|reasoning\.effort/i.test(message);
+
 export class OpenAIProvider implements AIProvider {
   readonly name = "openai";
-  readonly model: string;
+  private models: string[];
+  private current = 0;
+  /** Models that refused reasoning_effort. */
+  private noEffort = new Set<string>();
 
   constructor(private opts: OpenAIProviderOptions) {
-    this.model = opts.model;
+    this.models = [...new Set([opts.model, ...OPENAI_FALLBACK_MODELS])];
+  }
+
+  get model(): string {
+    return this.models[this.current];
   }
 
   available(): boolean {
@@ -32,24 +49,49 @@ export class OpenAIProvider implements AIProvider {
   }
 
   private async chat(messages: Message[], json: boolean, maxTokens: number, meter?: UsageCallback): Promise<string> {
-    const res = await (this.opts.http ?? fetch)(API, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.opts.apiKey}` },
-      body: JSON.stringify({
-        model: this.model,
-        messages,
-        max_completion_tokens: maxTokens,
-        ...(/^(gpt-5|o\d)/.test(this.model) ? { reasoning_effort: "low" } : {}),
-        ...(json ? { response_format: { type: "json_object" } } : {}),
-      }),
-      signal: AbortSignal.timeout(this.opts.timeoutMs ?? 45_000),
-    });
-    const body = (await res.json().catch(() => ({}))) as {
-      choices?: { message?: { content?: string | null; refusal?: string | null } }[];
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-      error?: { message?: string };
-    };
-    if (!res.ok) throw new Error(`openai ${res.status}: ${body.error?.message ?? ""}`.slice(0, 300));
+    for (let attempt = 0; ; attempt++) {
+      const model = this.model;
+      const effort = /^(gpt-[5-9]|o\d)/.test(model) && !this.noEffort.has(model);
+      const res = await (this.opts.http ?? fetch)(API, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${this.opts.apiKey}` },
+        body: JSON.stringify({
+          model,
+          messages,
+          max_completion_tokens: maxTokens,
+          ...(effort ? { reasoning_effort: "low" } : {}),
+          ...(json ? { response_format: { type: "json_object" } } : {}),
+        }),
+        signal: AbortSignal.timeout(this.opts.timeoutMs ?? 45_000),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        choices?: { message?: { content?: string | null; refusal?: string | null } }[];
+        usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        const message = body.error?.message ?? "";
+        if (attempt < this.models.length + 1) {
+          if (effort && effortRefused(res.status, message)) {
+            this.noEffort.add(model);
+            continue;
+          }
+          if (modelGone(res.status, message) && this.current < this.models.length - 1) {
+            this.current++;
+            console.warn(`[ai] openai model ${model} unavailable (${message.slice(0, 120)}) — using ${this.model}`);
+            continue;
+          }
+        }
+        throw new Error(`openai ${res.status}: ${message}`.slice(0, 300));
+      }
+      return this.answer(body, meter);
+    }
+  }
+
+  private answer(
+    body: { choices?: { message?: { content?: string | null; refusal?: string | null } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } },
+    meter?: UsageCallback,
+  ): string {
     meter?.({ inputTokens: body.usage?.prompt_tokens ?? 0, outputTokens: body.usage?.completion_tokens ?? 0 });
     const msg = body.choices?.[0]?.message;
     if (!msg?.content || msg.refusal) throw new Error("openai: no answer");

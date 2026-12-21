@@ -60,7 +60,7 @@ export interface Config {
   stripePortalConfiguration?: string;
   /** OpenAI API key: back-up AI when Claude cannot answer (optional; server only). */
   openaiApiKey?: string;
-  /** Back-up model (OPENAI_MODEL), gpt-5-mini by default. */
+  /** Back-up model (OPENAI_MODEL), gpt-6.1-terra by default (gpt-5-mini was shut down on 2026-12-11). */
   openaiModel: string;
   /** ElevenLabs API key: speech-to-text for video subtitles (optional; server only). */
   elevenLabsApiKey?: string;
@@ -137,7 +137,7 @@ export function loadConfig(): Config {
     anthropicAdminKey: str("ANTHROPIC_ADMIN_KEY"),
     elevenLabsApiKey: str("ELEVENLABS_API_KEY"),
     openaiApiKey: str("OPENAI_API_KEY"),
-    openaiModel: str("OPENAI_MODEL") ?? "gpt-5-mini",
+    openaiModel: str("OPENAI_MODEL") ?? "gpt-6.1-terra",
     anthropicCostWorkspace: str("ANTHROPIC_COST_WORKSPACE_ID"),
     resendApiKey: str("RESEND_API_KEY"),
     mailFrom: str("MAIL_FROM"),
