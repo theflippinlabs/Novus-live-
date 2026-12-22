@@ -301,13 +301,19 @@ export interface WatcherOptions {
   /** A running LIVE that sends nothing for this long is over (TikTok did not send "stream end"). */
   silenceMs?: number;
   /**
+   * Streamers often restart their LIVE (a new room) right after it ends: during this window
+   * after a LIVE ended, the account is checked every `quickRetryMs` instead of every `pollMs`,
+   * so the first gifts of the new LIVE are not missed.
+   */
+  restartWatchMs?: number;
+  /**
    * Cheap "is this account LIVE?" asked before connecting (the bulk LIVE check): false skips
    * the connection attempt until the next poll; null (unknown) connects as usual.
    */
   liveGate?: (username: string) => Promise<boolean | null>;
 }
 
-const DEFAULTS = { confirmAfterMs: 5_000, confirmWindowMs: 90_000, silenceMs: 4 * 60_000, quickRetryMs: 15_000 };
+const DEFAULTS = { confirmAfterMs: 5_000, confirmWindowMs: 90_000, silenceMs: 4 * 60_000, quickRetryMs: 15_000, restartWatchMs: 10 * 60_000 };
 
 export class TikTokLiveWatcher {
   private username: string | null = null;
@@ -322,6 +328,8 @@ export class TikTokLiveWatcher {
   private lastActivity = 0;
   /** The last connection stayed silent: the next one comes sooner (once in a row). */
   private silentRetry = false;
+  /** When the last confirmed LIVE ended (0: none yet). */
+  private endedAt = 0;
   private opts: WatcherOptions & typeof DEFAULTS;
 
   constructor(
@@ -367,6 +375,7 @@ export class TikTokLiveWatcher {
   watch(username: string): void {
     this.stop();
     this.username = username.replace(/^@/, "").trim();
+    this.endedAt = 0;
     void this.attempt(this.generation);
   }
 
@@ -411,6 +420,11 @@ export class TikTokLiveWatcher {
     this.queue = this.queue.then(() => this.sink.push(events)).catch((e) => this.opts.log?.(`[tiktok] push failed: ${e instanceof Error ? e.message : e}`));
   }
 
+  /** Delay before the next "is it LIVE?" check: sooner right after a LIVE ended (a restart is likely). */
+  private pollDelay(): number {
+    return this.endedAt && Date.now() - this.endedAt < this.opts.restartWatchMs ? Math.min(this.opts.quickRetryMs, this.opts.pollMs) : this.opts.pollMs;
+  }
+
   private async attempt(gen: number): Promise<void> {
     const username = this.username;
     if (!username || gen !== this.generation) return;
@@ -421,7 +435,7 @@ export class TikTokLiveWatcher {
       if (live === false) {
         this.loggedOffline = true;
         this.sink.waiting(`Waiting for @${username} to go LIVE`);
-        this.schedule(gen, this.opts.pollMs);
+        this.schedule(gen, this.pollDelay());
         return;
       }
     }
@@ -509,10 +523,11 @@ export class TikTokLiveWatcher {
       this.clearTimers();
       this.dropConnection();
       if (wasLive) {
+        this.endedAt = Date.now();
         this.enqueue([endMarker()]);
         this.opts.log?.(`[tiktok] @${username} LIVE ended / disconnected — watching for the next one`);
       }
-      this.schedule(gen, this.opts.pollMs);
+      this.schedule(gen, this.pollDelay());
     };
     conn.on("streamEnd", ended);
     conn.on("disconnected", ended);
@@ -529,7 +544,7 @@ export class TikTokLiveWatcher {
         if (!this.loggedOffline) this.opts.log?.(`[tiktok] @${username} not live (${describeError(e)}) — checking every ${Math.round(this.opts.pollMs / 1000)}s`);
         this.loggedOffline = true;
         this.sink.waiting(`Waiting for @${username} to go LIVE`);
-        this.schedule(gen, this.opts.pollMs);
+        this.schedule(gen, this.pollDelay());
       } else if (e instanceof QuotaPausedError) {
         // Already logged once when the quota ran out; wait for the pause to end.
         this.loggedOffline = false;

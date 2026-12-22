@@ -217,6 +217,39 @@ describe("TikTok live watcher", () => {
     watcher.stop();
   });
 
+  it("checks every 15 s for 10 minutes after a LIVE ends, so a restarted LIVE is caught at once", async () => {
+    vi.useFakeTimers();
+    const { runtime } = createRuntime({ account: "someone" });
+    let mode: "live" | "offline" = "live";
+    let current: FakeConnection | null = null;
+    let attempts = 0;
+    const watcher = new TikTokLiveWatcher(async () => (attempts++, (current = new FakeConnection(mode))), sinkFor(runtime), { pollMs: 60_000, errorBackoffMs: 180_000 });
+    watcher.watch("someone");
+    await vi.advanceTimersByTimeAsync(6_000);
+    current!.emit("roomUser", { viewerCount: 40 });
+    await vi.advanceTimersByTimeAsync(10);
+    const first = runtime.session!.id;
+    // The streamer ends the LIVE and starts a new one 20 s later.
+    mode = "offline";
+    current!.emit("streamEnd", {});
+    await vi.advanceTimersByTimeAsync(10);
+    mode = "live";
+    await vi.advanceTimersByTimeAsync(31_000);
+    await vi.advanceTimersByTimeAsync(6_000);
+    current!.emit("roomUser", { viewerCount: 41 });
+    await vi.advanceTimersByTimeAsync(10);
+    expect(watcher.isLive).toBe(true);
+    expect(runtime.session?.id).not.toBe(first);
+    // Long after the end, checks go back to once a minute.
+    mode = "offline";
+    current!.emit("streamEnd", {});
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    attempts = 0;
+    await vi.advanceTimersByTimeAsync(3 * 60_000);
+    expect(attempts).toBeLessThanOrEqual(3);
+    watcher.stop();
+  });
+
   it("closes a LIVE that goes silent without TikTok sending 'stream end'", async () => {
     vi.useFakeTimers();
     const { runtime } = createRuntime({ account: "someone" });
