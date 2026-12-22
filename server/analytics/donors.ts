@@ -44,6 +44,9 @@ export function donorRetention(list: GiftLedgerRow[], now: number): { retention:
   };
 }
 
+/** TikTok's anonymous gifting mode: the sender shows as "Enigma …" with a placeholder avatar. */
+export const isAnonymousGift = (r: Pick<GiftLedgerRow, "avatarUrl">) => /\/enigma-avatar\b/i.test(r.avatarUrl ?? "");
+
 export function buildDonors(rows: GiftLedgerRow[], now = Date.now()): DonorDirectory {
   const byViewer = new Map<string, GiftLedgerRow[]>();
   for (const r of rows) {
@@ -53,7 +56,10 @@ export function buildDonors(rows: GiftLedgerRow[], now = Date.now()): DonorDirec
   }
   const totalDiamonds = rows.reduce((s, r) => s + r.diamonds, 0);
   const donors: DonorSummary[] = [...byViewer.values()].map((list) => {
-    const latest = list.reduce((a, b) => (b.lastAt > a.lastAt ? b : a));
+    // A gift sent in TikTok's anonymous mode carries a placeholder name ("Enigma 96904") and avatar:
+    // the donor keeps the last real name seen.
+    const named = list.filter((r) => !isAnonymousGift(r));
+    const latest = (named.length ? named : list).reduce((a, b) => (b.lastAt > a.lastAt ? b : a));
     const diamonds = list.reduce((s, r) => s + r.diamonds, 0);
     const gifts = list.reduce((s, r) => s + r.gifts, 0);
     const lives = new Set(list.map((r) => r.sessionId)).size;

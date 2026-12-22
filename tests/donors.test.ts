@@ -130,3 +130,18 @@ describe("donor retention", () => {
     expect(dir.totals.status).toEqual({ new: 1, active: 0, cooling: 0, lost: 1 });
   });
 });
+
+describe("Anonymous gifts", () => {
+  it("keeps the donor's real name when they later give in TikTok's anonymous mode", () => {
+    const base = { viewerId: "tt:1", account: "queen", giftName: "Doughnut", gifts: 1, diamonds: 30 };
+    const rows: GiftLedgerRow[] = [
+      { ...base, sessionId: "a", username: "adriserpico", displayName: "Ghost Sniper", avatarUrl: "https://p16.tiktokcdn-eu.com/tos-avt/x.webp", firstAt: 1000, lastAt: 1000 },
+      { ...base, sessionId: "b", username: "Enigma 96904", displayName: "Enigma 96904", avatarUrl: "https://p16.tiktokcdn-eu.com/webcast-va/enigma-avatar.png~tplv.webp", firstAt: 5000, lastAt: 5000 },
+    ];
+    const [d] = buildDonors(rows).donors;
+    expect(d.viewer).toMatchObject({ username: "adriserpico", displayName: "Ghost Sniper" });
+    expect(d.diamonds).toBe(60);
+    // Only anonymous gifts: the placeholder name is all there is.
+    expect(buildDonors([rows[1]]).donors[0].viewer.username).toBe("Enigma 96904");
+  });
+});
