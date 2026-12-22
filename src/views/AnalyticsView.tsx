@@ -630,6 +630,10 @@ export function AnalyticsView() {
   const tx = TX[lang];
   const [tab, setTab] = useState<"current" | "history" | "ranking">("current");
   const [board, setBoard] = useState<"streamers" | "donors">("streamers");
+  // The platform owner can rank over every space's data (customers' followed streamers included).
+  const admin = useStore((s) => Boolean(s.me?.admin));
+  const [scope, setScope] = useState<"mine" | "platform">("mine");
+  const platform = admin && scope === "platform";
   const [openId, setOpenId] = useState<string | null>(null);
   const canHistory = useCan("history");
 
@@ -670,7 +674,18 @@ export function AnalyticsView() {
                 { value: "donors", label: lang === "fr" ? "Donateurs" : "Donors" },
               ]}
             />
-            {board === "donors" ? <DonorsView /> : <LeaderboardView />}
+            {admin ? (
+              <Segmented
+                label={lang === "fr" ? "Données" : "Data"}
+                value={scope}
+                onChange={setScope}
+                options={[
+                  { value: "mine", label: lang === "fr" ? "Mon espace" : "My space" },
+                  { value: "platform", label: lang === "fr" ? "Toute la plateforme" : "Whole platform" },
+                ]}
+              />
+            ) : null}
+            {board === "donors" ? <DonorsView key={scope} platform={platform} /> : <LeaderboardView key={scope} platform={platform} />}
           </>
         ) : openId ? <HistoryDetail id={openId} onBack={() => setOpenId(null)} /> : <HistoryList onOpen={setOpenId} />}
       </div>

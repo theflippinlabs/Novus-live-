@@ -62,7 +62,7 @@ export class SupabaseRepository implements Repository {
     type Tuple = [string, string | null, string, string, number, number, number, number];
     type Data = Omit<DonorDirectoryData, "rows" | "totals"> & DonorDirectoryData["totals"] & { viewers: Viewer[]; rows: Tuple[] };
     const { data, error } = await this.db.rpc("donor_directory", {
-      p_tenant: this.tenant,
+      p_tenant: query.allSpaces ? null : this.tenant,
       p_since: iso(query.sinceMs),
       p_account: query.account ?? null,
       p_accounts: query.accounts ?? null,
@@ -100,9 +100,9 @@ export class SupabaseRepository implements Repository {
     };
   }
 
-  async donorLedger(viewerId: string, sinceMs?: number, accounts?: string[]): Promise<GiftLedgerRow[]> {
+  async donorLedger(viewerId: string, sinceMs?: number, accounts?: string[], allSpaces = false): Promise<GiftLedgerRow[]> {
     type Tuple = [string, string | null, string | null, string | null, string | null, string, string, number, number, number, number];
-    const data = await this.check<Tuple[]>(this.db.rpc("donor_ledger", { p_tenant: this.tenant, p_viewer: viewerId, p_since: iso(sinceMs), p_accounts: accounts ?? null }), "donorLedger");
+    const data = await this.check<Tuple[]>(this.db.rpc("donor_ledger", { p_tenant: allSpaces ? null : this.tenant, p_viewer: viewerId, p_since: iso(sinceMs), p_accounts: accounts ?? null }), "donorLedger");
     return (data ?? []).map((t) => ({
       viewerId: t[0],
       username: t[1] ?? t[0],

@@ -18,6 +18,7 @@ export function privacyPage(opts: { supportEmail?: string; updated: { fr: string
 <p>Nom de l'espace, nom et e-mail du responsable, noms des membres de l'équipe et leurs autorisations, codes d'accès (stockés uniquement sous forme hachée). Elles servent à vous connecter et à gérer l'équipe.</p>
 <h2>2. Données des LIVE TikTok suivis</h2>
 <p>Pour les comptes TikTok que vous choisissez de suivre, l'application reçoit les informations <b>publiques</b> de leurs LIVE : commentaires, pseudos et photos de profil des spectateurs, cadeaux, abonnements, nombre de spectateurs, et les événements de sécurité envoyés par TikTok. Elles servent à la modération (détection de messages dangereux), aux alertes, à l'historique et aux statistiques. Elles sont conservées selon la durée d'historique de votre formule, puis supprimées.</p>
+<p>L'éditeur de NOVUS LIVE peut regrouper ces données <b>publiques</b> de LIVE (cadeaux, donateurs, statistiques des LIVE) entre tous les espaces, pour établir des classements et statistiques globales de la plateforme. Ce regroupement n'est visible que par l'éditeur : il n'est jamais montré aux autres clients ni revendu. Il ne comprend ni vos réglages, ni votre équipe, ni vos notes de modération, ni vos paiements.</p>
 <h2>3. Vidéos des LIVE (option)</h2>
 <p>Si l'option Vidéo est activée pour un compte (avec le consentement du créateur), la vidéo du LIVE est enregistrée et stockée pendant la durée prévue par l'option (30 jours par défaut), sauf si vous choisissez de la garder. Des sous-titres peuvent être produits à votre demande.</p>
 <h2>4. Intelligence artificielle</h2>
@@ -41,6 +42,7 @@ export function privacyPage(opts: { supportEmail?: string; updated: { fr: string
 <p>Workspace name, owner name and e-mail, team members' names and permissions, access codes (stored only as hashes). They are used to sign you in and manage your team.</p>
 <h2>2. Data from the TikTok LIVEs you follow</h2>
 <p>For the TikTok accounts you choose to follow, the app receives the <b>public</b> information of their LIVEs: comments, viewers' usernames and profile pictures, gifts, follows, viewer counts, and safety events sent by TikTok. They are used for moderation (detecting harmful messages), alerts, history and statistics. They are kept for your plan's history period, then deleted.</p>
+<p>The publisher of NOVUS LIVE may combine this <b>public</b> LIVE data (gifts, donors, LIVE statistics) across all workspaces to build platform-wide rankings and statistics. Only the publisher sees this combined view: it is never shown to other customers or sold. It does not include your settings, your team, your moderation notes or your payments.</p>
 <h2>3. LIVE videos (option)</h2>
 <p>When the Video option is on for an account (with the creator's consent), the LIVE video is recorded and stored for the option's period (30 days by default), unless you choose to keep it. Subtitles can be produced on request.</p>
 <h2>4. Artificial intelligence</h2>

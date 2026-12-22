@@ -382,6 +382,11 @@ describe("Billing over HTTP", () => {
     await request(app).get("/api/admin/overview").set("Cookie", cookie).expect(403);
     await request(app).get("/api/admin/config").set("Cookie", cookie).expect(403);
     await request(app).put("/api/admin/config").set("Cookie", cookie).send({ founding: { capacity: 99 } }).expect(403);
+    // Every space's data (rankings, donors): the platform owner only.
+    await request(app).get("/api/leaderboard?days=30&scope=platform").set("Cookie", cookie).expect(403);
+    await request(app).get("/api/donors?scope=platform").set("Cookie", cookie).expect(403);
+    await request(app).get("/api/donors.csv?scope=platform").set("Cookie", cookie).expect(403);
+    await request(app).get("/api/leaderboard?days=30&scope=platform").set("Cookie", ownerCookie).expect(200);
     const admin = await request(app).get("/api/admin/overview").set("Cookie", ownerCookie).expect(200);
     const row = admin.body.workspaces.find((w: { id: string }) => w.id === id);
     expect(row).toMatchObject({ plan: "moderator_pro", mrr: 29, creators: 1 });

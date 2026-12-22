@@ -79,8 +79,11 @@ export interface Repository {
    * Absent (or null) means: read giftLedger and compute it in the server.
    */
   donorDirectory?(query: DonorQuery): Promise<DonorDirectoryData | null>;
-  /** One donor's ledger rows (every LIVE and gift type) since `sinceMs`, optionally only these accounts. */
-  donorLedger(viewerId: string, sinceMs?: number, accounts?: string[]): Promise<GiftLedgerRow[]>;
+  /**
+   * One donor's ledger rows (every LIVE and gift type) since `sinceMs`, optionally only these accounts.
+   * `allSpaces`: every space of the platform (the platform owner's view), when the store can.
+   */
+  donorLedger(viewerId: string, sinceMs?: number, accounts?: string[], allSpaces?: boolean): Promise<GiftLedgerRow[]>;
   /** Safety events captured during these LIVEs (stored as LIVE events of type "safety"), oldest first. */
   getSafetyEvents(sessionIds: string[]): Promise<LiveSafetyEvent[]>;
   /** Server-only secrets (e.g. the chat sender's OAuth tokens). Never sent to the browser. */
@@ -97,6 +100,8 @@ export interface DonorQuery {
   search?: string;
   status?: DonorStatus;
   limit: number;
+  /** Every space of the platform, a LIVE followed by several spaces counted once (platform owner only). */
+  allSpaces?: boolean;
 }
 
 export interface DonorDirectoryData {

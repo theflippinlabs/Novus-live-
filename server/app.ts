@@ -58,7 +58,7 @@ import { recoveryMail } from "./mail/templates";
 import { privacyPage, supportPage } from "./legal/privacy";
 import { deriveInsights } from "./analytics/insights";
 import { buildDonors, directoryFromData, directoryFromLedger, donorsCsv } from "./analytics/donors";
-import { buildLeaderboard } from "./analytics/leaderboard";
+import { buildLeaderboard, mergeSpaceHistories } from "./analytics/leaderboard";
 import { goalProgress } from "./analytics/goals";
 import { DEFAULT_PREFS, type PushOwner, type PushService } from "./push/Push";
 import { testMessage } from "./push/messages";
@@ -257,6 +257,12 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
   };
   const adminOnly = (req: Request) => {
     if (!isAdmin(req)) throw new HttpError(403, "forbidden");
+  };
+  /** `?scope=platform`: the data of every space (rankings, donors). Only for the platform owner. */
+  const platformScope = (req: Request) => {
+    if (req.query.scope !== "platform") return false;
+    adminOnly(req);
+    return true;
   };
   const founderOnly = (req: Request) => {
     if (principal(req).kind !== "founder") throw new HttpError(403, "forbidden");
@@ -1337,10 +1343,13 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
     // Members only see the rooms of their own streamers.
     const accounts = p.kind === "member" && p.member.accounts ? p.member.accounts : undefined;
     if (account && accounts && !accounts.includes(account)) throw new HttpError(404, "room_not_found");
-    const query = { sinceMs: since || undefined, account, accounts, search: search || undefined, status, limit };
+    const allSpaces = platformScope(req);
+    const query = { sinceMs: since || undefined, account, accounts, search: search || undefined, status, limit, allSpaces };
     const repo = sp(req).rooms.main.runtime.repository;
     const data = repo.donorDirectory ? await repo.donorDirectory(query) : null;
     if (data) return directoryFromData(data);
+    // Never show one space's donors as the platform's.
+    if (allSpaces) throw new HttpError(503, "platform_unavailable");
     const rows = (await repo.giftLedger(query.sinceMs, account)).filter((r) => canSeeAccount(p, r.account ?? undefined) && (!account || r.account === account));
     return directoryFromLedger(rows, query);
   };
@@ -1372,7 +1381,7 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
       const own = p.kind === "member" && p.member.accounts ? p.member.accounts : undefined;
       if (account && own && !own.includes(account)) throw new HttpError(404, "room_not_found");
       const accounts = account ? [account] : own;
-      const rows = await sp(req).rooms.main.runtime.repository.donorLedger(viewerId, since || undefined, accounts);
+      const rows = await sp(req).rooms.main.runtime.repository.donorLedger(viewerId, since || undefined, accounts, platformScope(req));
       const donor = buildDonors(rows).donors[0];
       if (!donor) throw new HttpError(404, "donor_not_found");
       const totals = (await donorsFor(req, { maxLimit: 1, defaultLimit: 1 })).totals;
@@ -1411,11 +1420,15 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
       need(req, "history");
       const days = [7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : null;
       const p = principal(req);
-      const key = `${sp(req).id}|${days}|${p.kind === "member" ? p.member.id : "all"}`;
+      const all = platformScope(req);
+      const key = `${all ? "platform" : sp(req).id}|${days}|${p.kind === "member" ? p.member.id : "all"}`;
       const hit = boardCache.get(key);
       if (hit && Date.now() - hit.at < 3 * 60_000) return hit.board;
       const cutoff = historyCutoff(req);
-      const entries = (await sp(req).history.list(400)).filter((e) => e.startedAt >= cutoff && canSeeAccount(p, e.account));
+      // The platform: every space's LIVEs, the owner's first, a LIVE followed by several spaces once.
+      const entries = all
+        ? mergeSpaceHistories(await Promise.all([sp(req), ...[...byId.values()].filter((s) => s.id !== sp(req).id)].map((s) => s.history.list(400)))).filter((e) => e.startedAt >= cutoff)
+        : (await sp(req).history.list(400)).filter((e) => e.startedAt >= cutoff && canSeeAccount(p, e.account));
       const board = buildLeaderboard(entries, days);
       if (boardCache.size > 200) boardCache.clear();
       boardCache.set(key, { at: Date.now(), board });
@@ -1890,7 +1903,7 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
     const lang = asked ?? (req.path === "/confidentialite" || /^fr\b/i.test(req.headers["accept-language"] ?? "") ? "fr" : "en");
     res.setHeader("Cache-Control", "public, max-age=3600");
     res.setHeader("Vary", "Accept-Language");
-    res.type("html").send(privacyPage({ supportEmail: config.supportEmail, updated: { fr: "8 novembre 2026", en: "November 8, 2026" }, lang }));
+    res.type("html").send(privacyPage({ supportEmail: config.supportEmail, updated: { fr: "22 décembre 2026", en: "December 22, 2026" }, lang }));
   });
 
   // ---------------------------------------------------------------- static PWA

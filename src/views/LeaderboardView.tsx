@@ -191,7 +191,7 @@ function Row({ e, lang }: { e: LeaderboardEntry; lang: Lang }) {
   );
 }
 
-export function LeaderboardView() {
+export function LeaderboardView({ platform = false }: { platform?: boolean } = {}) {
   const lang = useLang();
   const tx = TX[lang];
   const [days, setDays] = useState(30);
@@ -203,13 +203,13 @@ export function LeaderboardView() {
     setData(null);
     setFailed(false);
     api
-      .leaderboard(days)
+      .leaderboard(days, platform)
       .then((d) => alive && setData(d))
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;
     };
-  }, [days]);
+  }, [days, platform]);
 
   return (
     <>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HistoryEntry } from "../shared/types";
-import { buildLeaderboard } from "../server/analytics/leaderboard";
+import { buildLeaderboard, mergeSpaceHistories } from "../server/analytics/leaderboard";
 
 const NOW = Date.parse("2026-09-28T12:00:00Z");
 let n = 0;
@@ -63,5 +63,21 @@ describe("Streamer ranking", () => {
     expect(buildLeaderboard([], 7, NOW).entries).toEqual([]);
     // "All time" keeps the old LIVE.
     expect(buildLeaderboard([live("old", { startedAt: NOW - 60 * 86_400_000 })], null, NOW).entries[0].account).toBe("old");
+  });
+});
+
+describe("Platform ranking (every space)", () => {
+  it("counts a LIVE followed by several spaces once, the owner's copy first", () => {
+    const h = 3_600_000;
+    const mine = live("king", { startedAt: NOW - 10 * h, endedAt: NOW - 8 * h, diamonds: 100 });
+    const theirs = live("king", { startedAt: NOW - 10 * h + 60_000, endedAt: NOW - 8 * h, diamonds: 90 });
+    const other = live("lea", { startedAt: NOW - 5 * h, endedAt: NOW - 3 * h });
+    const later = live("king", { startedAt: NOW - 4 * h, endedAt: NOW - 3 * h });
+    // Two customers recorded the same LIVE of "mo": the longer recording stays.
+    const short = live("mo", { startedAt: NOW - 6 * h, endedAt: NOW - 5.5 * h, durationMs: 0.5 * h });
+    const long = live("mo", { startedAt: NOW - 6.2 * h, endedAt: NOW - 5 * h, durationMs: 1.2 * h });
+    const merged = mergeSpaceHistories([[mine], [theirs, other, later, short], [long]], NOW);
+    expect(merged.map((e) => e.sessionId).sort()).toEqual([mine, other, later, long].map((e) => e.sessionId).sort());
+    expect(merged[0].startedAt).toBeGreaterThanOrEqual(merged[1].startedAt);
   });
 });

@@ -102,3 +102,29 @@ export function buildLeaderboard(entries: HistoryEntry[], days: number | null, n
     entries: scored.map((r, i) => ({ ...r, rank: i + 1, badges: badgeOf.filter(([, a]) => a === r.account).map(([b]) => b) })),
   };
 }
+
+/**
+ * The LIVEs of several spaces as one history (the platform owner's view): a LIVE followed by
+ * several spaces is recorded by each of them, so a LIVE overlapping another space's LIVE of the
+ * same account counts once — the first space's copy (the owner's, listed first), else the longest.
+ */
+export function mergeSpaceHistories(spaces: HistoryEntry[][], now = Date.now()): HistoryEntry[] {
+  const end = (e: HistoryEntry) => e.endedAt ?? (e.status === "live" ? now : e.startedAt + e.durationMs);
+  const kept: { e: HistoryEntry; space: number }[] = [];
+  const byAccount = new Map<string, { e: HistoryEntry; space: number }[]>();
+  spaces.forEach((list, space) => {
+    for (const e of list) {
+      const same = e.account ? (byAccount.get(e.account) ?? []) : [];
+      const clash = same.find((k) => k.space !== space && k.e.startedAt < end(e) && end(k.e) > e.startedAt);
+      if (clash) {
+        // The owner's copy stays; between customers, the longer recording.
+        if (clash.space !== 0 && e.durationMs > clash.e.durationMs) clash.e = e;
+        continue;
+      }
+      const item = { e, space };
+      kept.push(item);
+      if (e.account) byAccount.set(e.account, [...same, item]);
+    }
+  });
+  return kept.map((k) => k.e).sort((a, b) => b.startedAt - a.startedAt);
+}

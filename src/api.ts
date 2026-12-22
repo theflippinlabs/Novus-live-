@@ -133,12 +133,13 @@ export const api = {
   markAnswered: (id: string, answered: boolean) => request<{ ok: boolean }>("POST", `/assistant/questions/${encodeURIComponent(id)}/answered`, { answered }),
 
   analytics: () => request<AnalyticsSummary>("GET", "/analytics"),
-  donors: (days: number, account: string, opts: { q?: string; status?: string; limit?: number } = {}) =>
+  donors: (days: number, account: string, opts: { q?: string; status?: string; limit?: number; platform?: boolean } = {}) =>
     request<DonorDirectory>(
       "GET",
-      `/donors?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}${opts.q ? `&q=${encodeURIComponent(opts.q)}` : ""}${opts.status ? `&status=${opts.status}` : ""}${opts.limit ? `&limit=${opts.limit}` : ""}`,
+      `/donors?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}${opts.q ? `&q=${encodeURIComponent(opts.q)}` : ""}${opts.status ? `&status=${opts.status}` : ""}${opts.limit ? `&limit=${opts.limit}` : ""}${opts.platform ? "&scope=platform" : ""}`,
     ),
-  leaderboard: (days: number) => request<Leaderboard>("GET", `/leaderboard${days ? `?days=${days}` : ""}`),
+  /** `platform`: every space's LIVEs (the platform owner only). */
+  leaderboard: (days: number, platform = false) => request<Leaderboard>("GET", `/leaderboard?days=${days}${platform ? "&scope=platform" : ""}`),
   video: (sessionId: string) => request<VideoInfo>("GET", `/history/${encodeURIComponent(sessionId)}/video`),
   videos: () => request<VideoLibrary>("GET", "/videos"),
   watch: () => request<{ url: string; delayed: boolean }>("GET", "/rooms/watch"),

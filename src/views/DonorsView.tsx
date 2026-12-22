@@ -187,7 +187,7 @@ function DonorPodium({ donors, lang, onOpen }: { donors: DonorSummary[]; lang: L
   );
 }
 
-function DonorSheet({ d, onClose, lang, days, account }: { d: DonorSummary; onClose: () => void; lang: Lang; days: number; account: string }) {
+function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSummary; onClose: () => void; lang: Lang; days: number; account: string; platform: boolean }) {
   const tx = TX[lang];
   const [busy, setBusy] = useState(false);
   const [ready, setReady] = useState<File | null>(null);
@@ -195,7 +195,7 @@ function DonorSheet({ d, onClose, lang, days, account }: { d: DonorSummary; onCl
     setBusy(true);
     setReady(null);
     try {
-      const file = await fetchExport(`/donors/${encodeURIComponent(d.viewer.id)}/sheet.pdf?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}&lang=${lang}`, "novus-live-donateur.pdf");
+      const file = await fetchExport(`/donors/${encodeURIComponent(d.viewer.id)}/sheet.pdf?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}&lang=${lang}${platform ? "&scope=platform" : ""}`, "novus-live-donateur.pdf");
       try {
         await saveFile(file);
       } catch {
@@ -371,7 +371,7 @@ function DonorSheet({ d, onClose, lang, days, account }: { d: DonorSummary; onCl
 /** Donors fetched per request (the server sends the top ones). */
 const PAGE = 100;
 
-export function DonorsView() {
+export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
   const lang = useLang();
   const tx = TX[lang];
   const locale = lang === "fr" ? "fr-FR" : "en-GB";
@@ -404,7 +404,7 @@ export function DonorsView() {
       setData(null);
     }
     api
-      .donors(days, account, { q: search, status: status === "all" ? undefined : status, limit: fetchLimit })
+      .donors(days, account, { q: search, status: status === "all" ? undefined : status, limit: fetchLimit, platform })
       .then((d) => {
         if (!alive) return;
         setData(d);
@@ -415,7 +415,7 @@ export function DonorsView() {
     return () => {
       alive = false;
     };
-  }, [days, account, search, status, fetchLimit, filters]);
+  }, [days, account, search, status, fetchLimit, filters, platform]);
   useEffect(() => {
     setFetchLimit(PAGE);
     setLimit(50);
@@ -436,7 +436,7 @@ export function DonorsView() {
     setBusy(true);
     setReady(null);
     try {
-      const file = await fetchExport(`/donors.csv?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}&lang=${lang}`, "novus-live-donateurs.csv");
+      const file = await fetchExport(`/donors.csv?days=${days}${account ? `&account=${encodeURIComponent(account)}` : ""}&lang=${lang}${platform ? "&scope=platform" : ""}`, "novus-live-donateurs.csv");
       try {
         await saveFile(file);
       } catch {
@@ -559,7 +559,7 @@ export function DonorsView() {
         </>
       ) : null}
 
-      {open ? <DonorSheet d={open} onClose={() => setOpen(null)} lang={lang} days={days} account={account} /> : null}
+      {open ? <DonorSheet d={open} onClose={() => setOpen(null)} lang={lang} days={days} account={account} platform={platform} /> : null}
     </>
   );
 }
