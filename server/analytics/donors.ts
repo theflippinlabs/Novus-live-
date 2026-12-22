@@ -163,3 +163,28 @@ export function donorsCsv(dir: DonorDirectory, lang: "en" | "fr", timeZone: stri
   );
   return `\uFEFF${[header.map(q).join(sep), ...rows].join("\r\n")}\r\n`;
 }
+
+/**
+ * The directory without amounts or rooms (customer spaces, for legal reasons): diamonds and gift
+ * counts become 0 and the rooms where a donor gives are removed. The order (by diamonds), the
+ * number of LIVEs, dates and statuses stay. Done in the server, so the real values never leave it.
+ */
+export function maskDirectory(dir: DonorDirectory): DonorDirectory {
+  return {
+    ...dir,
+    masked: true,
+    totals: { ...dir.totals, diamonds: 0, gifts: 0 },
+    donors: dir.donors.map((d) => ({
+      ...d,
+      diamonds: 0,
+      gifts: 0,
+      avgDiamondsPerLive: 0,
+      share: 0,
+      rooms: [],
+      byGift: d.byGift.map((g) => ({ name: g.name, count: 0, diamonds: 0 })),
+      favoriteGift: d.favoriteGift ? { name: d.favoriteGift.name, count: 0 } : null,
+      retention: { ...d.retention, last30: 0, prev30: 0, bestLive: 0, topGift: d.retention.topGift ? { name: d.retention.topGift.name, value: 0 } : null },
+      history: d.history.map((h) => ({ ...h, account: null, diamonds: 0, gifts: 0 })),
+    })),
+  };
+}

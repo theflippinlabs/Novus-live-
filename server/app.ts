@@ -57,7 +57,7 @@ import { ResendMailer, type Mailer } from "./mail/Mailer";
 import { recoveryMail } from "./mail/templates";
 import { privacyPage, supportPage } from "./legal/privacy";
 import { deriveInsights } from "./analytics/insights";
-import { buildDonors, directoryFromData, directoryFromLedger, donorsCsv } from "./analytics/donors";
+import { buildDonors, directoryFromData, directoryFromLedger, donorsCsv, maskDirectory } from "./analytics/donors";
 import { buildLeaderboard, mergeSpaceHistories } from "./analytics/leaderboard";
 import { goalProgress } from "./analytics/goals";
 import { DEFAULT_PREFS, type PushOwner, type PushService } from "./push/Push";
@@ -258,6 +258,11 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
   const adminOnly = (req: Request) => {
     if (!isAdmin(req)) throw new HttpError(403, "forbidden");
   };
+  /**
+   * Donor amounts (diamonds, gift counts) and the rooms where donors give are withheld from
+   * customer spaces, for legal reasons: only the platform owner's space sees them.
+   */
+  const donorAmountsHidden = (req: Request) => sp(req).id !== owner.id;
   /** `?scope=platform`: the data of every space (rankings, donors). Only for the platform owner. */
   const platformScope = (req: Request) => {
     if (req.query.scope !== "platform") return false;
@@ -1357,7 +1362,8 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
   api.get(
     "/donors",
     h(async (req, res) => {
-      const body = JSON.stringify(await donorsFor(req));
+      const dir = await donorsFor(req);
+      const body = JSON.stringify(donorAmountsHidden(req) ? maskDirectory(dir) : dir);
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.setHeader("Vary", "Accept-Encoding");
       if (body.length > 64_000 && /\bgzip\b/.test(String(req.headers["accept-encoding"] ?? ""))) {
@@ -1373,6 +1379,8 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
     rateLimit("pdf", 20),
     h(async (req, res) => {
       need(req, "history");
+      // The sheet lists amounts and rooms: not for customer spaces.
+      if (donorAmountsHidden(req)) throw new HttpError(403, "amounts_hidden");
       const viewerId = param(req, "viewerId");
       const days = Number(req.query.days);
       const since = Math.max(historyCutoff(req), days > 0 && days <= 3650 ? Date.now() - days * 24 * 3600 * 1000 : 0);
@@ -1439,6 +1447,8 @@ export function createApp({ config, rooms: singleRooms, chat: singleChat, spaces
     "/donors.csv",
     rateLimit("pdf", 20),
     h(async (req, res) => {
+      // The export lists amounts and rooms: not for customer spaces.
+      if (donorAmountsHidden(req)) throw new HttpError(403, "amounts_hidden");
       // The export holds the top 5,000 donors of the period.
       const dir = await donorsFor(req, { maxLimit: 5000, defaultLimit: 5000 });
       useExport(req);

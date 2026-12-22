@@ -145,3 +145,22 @@ describe("Anonymous gifts", () => {
     expect(buildDonors([rows[1]]).donors[0].viewer.username).toBe("Enigma 96904");
   });
 });
+
+describe("Withheld amounts (subscriber accounts)", () => {
+  it("removes every amount and room but keeps the ranking", async () => {
+    const { maskDirectory } = await import("../server/analytics/donors");
+    const base = { giftName: "Doughnut", gifts: 2, diamonds: 60, firstAt: 1000, lastAt: 1000 };
+    const dir = buildDonors([
+      { ...base, viewerId: "a", username: "a", account: "queen", sessionId: "s1", diamonds: 900 },
+      { ...base, viewerId: "b", username: "b", account: "other", sessionId: "s2" },
+    ]);
+    const m = maskDirectory(dir);
+    expect(m.masked).toBe(true);
+    expect(m.donors.map((d) => d.viewer.id)).toEqual(["a", "b"]);
+    expect(m.totals).toMatchObject({ donors: 2, diamonds: 0, gifts: 0 });
+    // The space's own followed accounts stay (room filter); where each donor gives does not.
+    const json = JSON.stringify(m.donors);
+    expect(json).not.toContain("queen");
+    expect(json).not.toMatch(/"(diamonds|gifts|count|value|last30|prev30|bestLive)":[1-9]/);
+  });
+});

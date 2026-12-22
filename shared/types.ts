@@ -804,6 +804,11 @@ export interface DonorDirectory {
   accounts: string[];
   /** Donors matching the search and status; `donors` holds only the top of them (by diamonds). */
   matched?: number;
+  /**
+   * Amounts and rooms withheld (customer spaces): diamonds, gift counts and the rooms where a
+   * donor gives are sent as 0 / empty, the ranking order is kept. Only the platform owner sees them.
+   */
+  masked?: boolean;
 }
 
 /** A saved chat line, for history exports. */

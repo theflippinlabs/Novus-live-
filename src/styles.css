@@ -4328,3 +4328,11 @@ main.view {
   color: #ff8b98;
   font-weight: 700;
 }
+
+/* Withheld amounts (subscriber accounts): a blurred placeholder, not the real value. */
+.masked-num {
+  display: inline-block;
+  filter: blur(6px);
+  user-select: none;
+  pointer-events: none;
+}

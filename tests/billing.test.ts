@@ -387,6 +387,11 @@ describe("Billing over HTTP", () => {
     await request(app).get("/api/donors?scope=platform").set("Cookie", cookie).expect(403);
     await request(app).get("/api/donors.csv?scope=platform").set("Cookie", cookie).expect(403);
     await request(app).get("/api/leaderboard?days=30&scope=platform").set("Cookie", ownerCookie).expect(200);
+    // Donor amounts and rooms: withheld from subscriber accounts, shown to the owner.
+    expect((await request(app).get("/api/donors").set("Cookie", cookie).expect(200)).body.masked).toBe(true);
+    expect((await request(app).get("/api/donors").set("Cookie", ownerCookie).expect(200)).body.masked).toBeUndefined();
+    await request(app).get("/api/donors.csv").set("Cookie", cookie).expect(403);
+    await request(app).get("/api/donors/x/sheet.pdf").set("Cookie", cookie).expect(403);
     const admin = await request(app).get("/api/admin/overview").set("Cookie", ownerCookie).expect(200);
     const row = admin.body.workspaces.find((w: { id: string }) => w.id === id);
     expect(row).toMatchObject({ plan: "moderator_pro", mrr: 29, creators: 1 });

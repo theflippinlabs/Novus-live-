@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { DonorDirectory, DonorStatus, DonorSummary } from "../../shared/types";
 import { api, fetchExport, saveFile } from "../api";
 import { Avatar, FilterBar, Sheet } from "../components/ui";
@@ -50,6 +50,7 @@ const TX = {
     perLiveHist: "Gifts LIVE by LIVE",
     allGifts: "Everything they sent",
     paid: "Diamonds = coins the viewer paid for their gifts.",
+    masked: "Amounts and the rooms where donors give are hidden on subscriber accounts, for legal reasons.",
     sheetPdf: "Download the full sheet (PDF)",
     sheetFailed: "Could not create the PDF",
     advice: {
@@ -99,6 +100,7 @@ const TX = {
     perLiveHist: "Ses dons LIVE par LIVE",
     allGifts: "Tout ce qu'il a envoyé",
     paid: "Diamants = pièces que le spectateur a payées pour ses cadeaux.",
+    masked: "Les montants et les rooms où les donateurs jouent sont masqués sur les comptes abonnés, pour des raisons légales.",
     sheetPdf: "Télécharger la fiche complète (PDF)",
     sheetFailed: "Impossible de créer le PDF",
     advice: {
@@ -113,13 +115,32 @@ const TX = {
 const TONE: Record<DonorStatus, "ok" | "warn" | "hot" | undefined> = { active: "ok", new: undefined, cooling: "warn", lost: "hot" };
 
 const Diamond = () => <span className="gold">◆</span>;
+/** Customer spaces: the server withheld amounts and rooms (the directory says `masked`). */
+const Masked = createContext(false);
+/** A blurred placeholder in place of a withheld amount (not the real value: the server never sent it). */
+const MASK = (
+  <span className="masked-num" aria-label="•••">
+    8 888
+  </span>
+);
+/** Amount formatter: the number, or the blurred placeholder when amounts are withheld. */
+function useAmount(lang: Lang) {
+  const masked = useContext(Masked);
+  const locale = lang === "fr" ? "fr-FR" : "en-GB";
+  return {
+    masked,
+    n: (v: number): ReactNode => (masked ? MASK : v.toLocaleString(locale)),
+    /** The same, as text (labels, tooltips). */
+    s: (v: number) => (masked ? "•••" : v.toLocaleString(locale)),
+  };
+}
 const PLACE = ["first", "second", "third"] as const;
 const initials = (d: DonorSummary) => (nicknameOf(d.viewer) ?? d.viewer.username).replace(/[^\p{L}\p{N}]/gu, "").slice(0, 2).toUpperCase() || "?";
 
 /** The three biggest donors of the period, on a podium (winner in the middle). */
 function DonorPodium({ donors, lang, onOpen }: { donors: DonorSummary[]; lang: Lang; onOpen: (d: DonorSummary) => void }) {
   const tx = TX[lang];
-  const n = (v: number) => v.toLocaleString(lang === "fr" ? "fr-FR" : "en-GB");
+  const { n, s } = useAmount(lang);
   const top = donors.slice(0, 3);
   const order = [top[1], top[0], top[2]];
   // Awards: the leader of other ways to be a great donor (among the top 50).
@@ -133,7 +154,7 @@ function DonorPodium({ donors, lang, onOpen }: { donors: DonorSummary[]; lang: L
   const multi = best((d) => d.rooms.length, 2);
   const awards = [
     loyal ? { key: "loyal", d: loyal, v: tx.awardVal.loyal(loyal.lives) } : null,
-    basket ? { key: "basket", d: basket, v: tx.awardVal.basket(n(basket.avgDiamondsPerLive)) } : null,
+    basket ? { key: "basket", d: basket, v: tx.awardVal.basket(s(basket.avgDiamondsPerLive)) } : null,
     multi ? { key: "rooms", d: multi, v: tx.awardVal.rooms(multi.rooms.length) } : null,
   ].filter((a): a is { key: "loyal" | "basket" | "rooms"; d: DonorSummary; v: string } => Boolean(a));
 
@@ -148,7 +169,7 @@ function DonorPodium({ donors, lang, onOpen }: { donors: DonorSummary[]; lang: L
           const rank = top.indexOf(d) + 1;
           const nick = nicknameOf(d.viewer);
           return (
-            <button key={d.viewer.id} className={`podium-col ${PLACE[rank - 1]} podium-btn`} role="listitem" onClick={() => onOpen(d)} aria-label={`${rank}. ${nick ?? `@${d.viewer.username}`} — ${n(d.diamonds)}`}>
+            <button key={d.viewer.id} className={`podium-col ${PLACE[rank - 1]} podium-btn`} role="listitem" onClick={() => onOpen(d)} aria-label={`${rank}. ${nick ?? `@${d.viewer.username}`} — ${s(d.diamonds)}`}>
               {rank === 1 ? <div className="podium-crown" aria-hidden="true">♛</div> : null}
               <div className="podium-avatar">{d.viewer.avatarUrl ? <img src={d.viewer.avatarUrl} alt="" referrerPolicy="no-referrer" /> : initials(d)}</div>
               <div className="podium-name">{nick ?? `@${d.viewer.username}`}</div>
@@ -208,7 +229,7 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
     }
   };
   const locale = lang === "fr" ? "fr-FR" : "en-GB";
-  const n = (v: number) => v.toLocaleString(locale);
+  const { n, s, masked } = useAmount(lang);
   const date = (t: number) => new Date(t).toLocaleDateString(locale, { day: "numeric", month: "short", year: "numeric" });
   const nick = nicknameOf(d.viewer);
   const maxRoom = Math.max(1, ...d.rooms.map((r) => r.diamonds));
@@ -244,14 +265,14 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
           </span>
         </div>
         <div className="ratio">
-          <b>{d.share.toLocaleString(locale)} %</b>
+          <b>{masked ? MASK : d.share.toLocaleString(locale)} %</b>
           <span>{tx.share}</span>
         </div>
         <div className="ratio">
           <b className="ellipsis">{d.favoriteGift?.name ?? "—"}</b>
           <span>
             {tx.favorite}
-            {d.favoriteGift ? ` · ×${n(d.favoriteGift.count)}` : ""}
+            {d.favoriteGift && !masked ? ` · ×${s(d.favoriteGift.count)}` : ""}
           </span>
         </div>
       </div>
@@ -292,7 +313,7 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
           <b className="ellipsis">{d.retention.topGift?.name ?? "—"}</b>
           <span>
             {tx.topGift}
-            {d.retention.topGift ? ` · ${n(d.retention.topGift.value)} ◆` : ""}
+            {d.retention.topGift && !masked ? ` · ${s(d.retention.topGift.value)} ◆` : ""}
           </span>
         </div>
       </div>
@@ -305,7 +326,7 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
           </div>
           <div className="donor-bars" aria-hidden="true">
             {d.history.map((h) => (
-              <span key={h.sessionId} style={{ height: `${Math.max(4, (h.diamonds / maxLive) * 100)}%` }} title={`${date(h.at)} · ${n(h.diamonds)}`} />
+              <span key={h.sessionId} style={{ height: `${Math.max(4, (h.diamonds / maxLive) * 100)}%` }} title={`${date(h.at)} · ${s(h.diamonds)}`} />
             ))}
           </div>
           <div className="row small muted" style={{ justifyContent: "space-between", marginTop: 4 }}>
@@ -315,9 +336,11 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
         </>
       ) : null}
 
-      <div className="card-title" style={{ marginTop: 16 }}>
-        {tx.rooms}
-      </div>
+      {masked ? null : (
+        <div className="card-title" style={{ marginTop: 16 }}>
+          {tx.rooms}
+        </div>
+      )}
       {d.rooms.map((r) => (
         <div key={r.account ?? "?"} className="usage-row">
           <div className="usage-head">
@@ -351,9 +374,15 @@ function DonorSheet({ d, onClose, lang, days, account, platform }: { d: DonorSum
         </div>
       ))}
 
-      <button className="btn gold block" style={{ marginTop: 16 }} onClick={() => void downloadPdf()} disabled={busy}>
-        {busy ? tx.preparing : `⤓ ${tx.sheetPdf}`}
-      </button>
+      {masked ? (
+        <div className="small muted" style={{ marginTop: 16 }}>
+          {tx.masked}
+        </div>
+      ) : (
+        <button className="btn gold block" style={{ marginTop: 16 }} onClick={() => void downloadPdf()} disabled={busy}>
+          {busy ? tx.preparing : `⤓ ${tx.sheetPdf}`}
+        </button>
+      )}
       {ready ? (
         <button className="btn block" style={{ marginTop: 8 }} onClick={() => void saveFile(ready).then(() => setReady(null))}>
           {tx.ready} · {ready.name}
@@ -449,8 +478,10 @@ export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
     }
   };
 
+  // Customer spaces: amounts and rooms withheld by the server (blurred placeholders here).
+  const masked = Boolean(data?.masked);
   return (
-    <>
+    <Masked.Provider value={masked}>
       <div className="row wrap" style={{ gap: 8 }}>
         {[7, 30, 0].map((d) => (
           <button key={d} className={`chip ${days === d ? "on" : ""}`} onClick={() => setDays(d)} style={{ minHeight: 36 }}>
@@ -476,7 +507,7 @@ export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
           </div>
           <div>
             <b>
-              {n(data.totals.diamonds)} <Diamond />
+              {masked ? MASK : n(data.totals.diamonds)} <Diamond />
             </b>
             <span>{tx.diamonds}</span>
           </div>
@@ -530,7 +561,7 @@ export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
               </div>
               <div style={{ textAlign: "right", flex: "none" }}>
                 <b>
-                  {n(d.diamonds)} <Diamond />
+                  {masked ? MASK : n(d.diamonds)} <Diamond />
                 </b>
                 <div className="small muted">
                   <span className={`donor-status ${d.retention.status}`}>{tx.status[d.retention.status]}</span> {tx.livesN(d.lives)}
@@ -546,7 +577,11 @@ export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
         ) : null}
       </div>
 
-      {data && data.donors.length ? (
+      {masked ? (
+        <div className="small muted" style={{ marginTop: 12 }}>
+          {tx.masked}
+        </div>
+      ) : data && data.donors.length ? (
         <>
           <button className="btn block" style={{ marginTop: 12 }} onClick={exportCsv} disabled={busy}>
             {busy ? tx.preparing : `⤓ ${tx.export}`}
@@ -560,6 +595,6 @@ export function DonorsView({ platform = false }: { platform?: boolean } = {}) {
       ) : null}
 
       {open ? <DonorSheet d={open} onClose={() => setOpen(null)} lang={lang} days={days} account={account} platform={platform} /> : null}
-    </>
+    </Masked.Provider>
   );
 }
